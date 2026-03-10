@@ -1,0 +1,553 @@
+================================================================================
+KAPPA DISTRIBUTION IMPLEMENTATION ANALYSIS - ECsim Code
+================================================================================
+
+
+Analysis of kappa distribution implementation in ECsim PIC code
+
+
+================================================================================
+1. OVERVIEW OF KAPPA DISTRIBUTION IN ECsim
+================================================================================
+
+The code implements kappa distributions (power-law tails) for particle velocity
+initialization. The kappa distribution is used to model non-thermal plasma
+populations commonly observed in space plasmas.
+
+Key Features:
+- Supports per-species distribution selection
+- Implements kappa distribution using rejection method
+- Uses thermal velocities as reference scales
+- Kappa parameter controls the power-law tail slope
+
+================================================================================
+2. INPUT FILE PARAMETERS
+================================================================================
+
+Two critical parameters control the velocity distribution:
+
+2.1 PartInit Parameter
+----------------------
+Location: Main initialization section
+Purpose: Global particle initialization method
+
+Valid values:
+  - "Maxwell"  : Forces Maxwellian for ALL species (ignores DistSpec)
+  - "mix"      : Uses per-species DistSpec to select distribution
+  - "kappa"    : Forces kappa for ALL species
+  - "mono"     : Monoenergetic particles
+  - Other      : Loads from field file
+
+2.2 DistSpec Parameter
+----------------------
+Location: Particle species section
+Format: DistSpec = [value_sp0] [value_sp1] [value_sp2] ...
+Purpose: Per-species distribution type (ONLY used if PartInit = "mix")
+
+Valid values for each species:
+  - 0 : Maxwellian distribution
+  - 1 : Monoenergetic distribution
+  - 2 : Kappa distribution
+  - 3 : Importance sampling (experimental)
+
+Example: DistSpec = 0 2 means species 0 is Maxwellian, species 1 is kappa
+
+2.3 K_Kappa Parameter
+---------------------
+Location: Particle species section
+Format: K_Kappa = [kappa_sp0] [kappa_sp1] [kappa_sp2] ...
+Purpose: Kappa index for each species (controls tail slope)
+
+Valid range: kappa > 1.5 (code enforces minimum of 2.0)
+Typical values: 2.0 to 10.0
+  - Lower kappa → stronger power-law tails (more non-thermal)
+  - Higher kappa → approaches Maxwellian (kappa → ∞)
+
+Physics note: kappa = 2 is VERY non-thermal with heavy power-law tails
+
+
+
+Current Settings (LINES 106-107):
+---------------------------------
+Line 12:  PartInit = Maxwell        ← THIS IS THE PROBLEM
+Line 106: DistSpec  = 0	0
+Line 107: K_Kappa   = 8	8
+
+PROBLEM DIAGNOSIS:
+==================
+1. PartInit = "Maxwell" forces the code to use Maxwellian distribution
+2. This happens in ECsimlib.cpp:422-423:
+
+   else if (col->getPartInit() == "maxwell") {
+       part[i].maxwellian(grid, EMf, vct);
+   }
+
+3. The DistSpec and K_Kappa parameters are COMPLETELY IGNORED because
+   PartInit != "mix"
+
+4. Therefore, the code never calls the kappa() initialization function
+
+CORRECT CONFIGURATION:
+======================
+Change line 12 to:
+
+  PartInit = mix
+
+Then set DistSpec to control each species:
+
+  DistSpec = 2  2      (both species use kappa)
+  K_Kappa  = 2  2      (kappa index = 2 for both)
+
+================================================================================
+4. CODE FLOW FOR PARTICLE INITIALIZATION
+================================================================================
+
+4.1 Initialization Call Chain
+------------------------------
+main/ECsim.cpp
+  → ECsimlib.cpp::c_Solver::Init()
+    → Lines 404-431: Species loop and PartInit switch
+      → If PartInit == "mix":
+          → Reads col->getDistrSpec(i) for species i
+          → If dis == 2: calls part[i].kappa(grid, EMf, vct)
+      → If PartInit == "maxwell":
+          → calls part[i].maxwellian(grid, EMf, vct)  ← YOUR CURRENT PATH
+      → If PartInit == "kappa":
+          → calls part[i].kappa(grid, EMf, vct)
+
+4.2 Relevant Code Locations
+----------------------------
+File: main/ECsimlib.cpp
+Lines 404-431: Main initialization logic
+
+Pseudo-code:
+```
+if (col->getPartInit() == "mix") {
+    int dis = col->getDistrSpec(i);
+    if      (dis == 0) part[i].maxwellian(...);
+    else if (dis == 1) part[i].monoenergetic_sphere(...);
+    else if (dis == 2) part[i].kappa(...);          // KAPPA HERE
+}
+else if (col->getPartInit() == "mono") {
+    part[i].monoenergetic_sphere(...);
+}
+else if (col->getPartInit() == "kappa") {
+    part[i].kappa(...);                             // OR KAPPA HERE
+}
+else if (col->getPartInit() == "maxwell") {
+    part[i].maxwellian(...);                       
+}
+```
+
+================================================================================
+5. KAPPA DISTRIBUTION IMPLEMENTATION DETAILS
+================================================================================
+
+5.1 Implementation Location
+----------------------------
+File: particles/Particles3D.cpp
+Function: void Particles3D::GenerateUVW(...)
+Lines: 4913-5070
+
+This function generates particle velocities according to the selected
+distribution type (controlled by member variable distr_type).
+
+5.2 Kappa Distribution Algorithm (distr_type == 2)
+---------------------------------------------------
+File: particles/Particles3D.cpp
+Lines: 4953-5020
+
+Key Algorithm Steps:
+
+1. Safety check: if(k_kappa < 1.5) k_kappa = 2.0;
+
+2. Calculate thermal velocity parameters:
+   ax = M_uth*M_uth*2.0*(k_kappa-1.5)/k_kappa
+   ay = M_vth*M_vth*2.0*(k_kappa-1.5)/k_kappa
+   az = M_wth*M_wth*2.0*(k_kappa-1.5)/k_kappa
+
+3. Generate velocities using rejection method (up to 100 attempts):
+   For each velocity component (x, y, z):
+
+   harvest = random [0,1]
+   theta = 2π × random [0,1]
+
+   vth = sqrt(k_kappa × a × (harvest^(-1/(k_kappa-0.5)) - 1)) × cos(theta)
+
+4. Rejection criterion: Accept only if vth > M_vth (tail region)
+   This ensures particles are generated in the power-law tail region
+
+5. Apply drift velocities:
+   u[counter] = M_u0 + vthz
+   v[counter] = M_v0 + vthx
+   w[counter] = M_w0 + vthy
+
+6. Apply CFL velocity limiter (prevents velocities > dx/dt)
+
+5.3 Mathematical Form
+---------------------
+The kappa distribution has the form:
+
+f_κ(v) ∝ [1 + v²/(κ × v_th²)]^(-(κ+1))
+
+Properties:
+- For v << v_th: approximately Maxwellian core
+- For v >> v_th: power-law tail ~ v^(-2κ-2)
+- As κ → ∞: recovers Maxwellian distribution
+- Smaller κ: stronger power-law tails (more non-thermal particles)
+
+For κ = 2:
+- Power-law exponent: v^(-6)
+- VERY strong tail, highly non-thermal
+- Significant population of high-energy particles
+
+================================================================================
+6. PARAMETER INITIALIZATION FROM INPUT FILE
+================================================================================
+
+6.1 Reading from Input File
+----------------------------
+File: inputoutput/Collective.cpp
+Lines 178-179: Read DistSpec parameter
+
+Code:
+```cpp
+distr_spec = new int[ns];
+array_int distr_spec0 = config.read<array_int>("DistSpec", array0);
+distr_spec[0] = distr_spec0.a;
+if (ns > 1) distr_spec[1] = distr_spec0.b;
+if (ns > 2) distr_spec[2] = distr_spec0.c;
+if (ns > 3) distr_spec[3] = distr_spec0.d;
+```
+
+Similarly for K_Kappa parameter (array of kappa values per species)
+
+6.2 Passing to Particle Class
+------------------------------
+File: particles/Particles3Dcomm.cpp
+Lines 135-136: Copy parameters to particle object
+
+Code:
+```cpp
+k_kappa = col->getK_Kappa(species);
+distr_type = col->getDistrSpec(species);
+```
+
+These become member variables of the Particles3D class:
+- k_kappa: double, stores kappa index for this species
+- distr_type: int, stores distribution type (0=Maxwell, 2=kappa, etc.)
+
+================================================================================
+7. VERIFICATION CHECKLIST
+================================================================================
+
+To ensure kappa distribution is being used, check:
+
+□ 1. Input file has: PartInit = mix (or PartInit = kappa)
+□ 2. Input file has: DistSpec = 2 [2 ...] for species using kappa
+□ 3. Input file has: K_Kappa = [value] [value ...] with kappa > 1.5
+□ 4. Code compiles and runs without errors
+□ 5. During initialization, check console output for species initialization
+□ 6. Verify particle velocity distribution shows power-law tails
+
+================================================================================
+8. DEBUGGING AND VERIFICATION
+================================================================================
+
+8.1 Add Debug Output (Optional)
+--------------------------------
+To verify kappa is being used, add to particles/Particles3D.cpp:4953:
+
+```cpp
+if(distr_type == 2){
+    if(k_kappa<1.5) k_kappa = 2.0;
+
+    // DEBUG: Print once per species
+    static bool printed = false;
+    if (!printed) {
+        printf("*** Species %d: Using KAPPA distribution with k_kappa = %.2f ***\n",
+               ns, k_kappa);
+        printed = true;
+    }
+
+    double ax = M_uth*M_uth*2.0*(k_kappa-1.5)/k_kappa;
+    // ... rest of code
+}
+```
+
+8.2 VDF Analysis
+----------------
+After running, analyze particle velocities:
+
+1. Check velocity histograms for power-law tails
+2. Compare log(f) vs v²: should show linear decay (power-law)
+3. For Maxwellian: log(f) vs v² is parabolic
+4. For kappa: log(f) vs v² has linear tail at high velocities
+
+8.3 Expected Differences (kappa=2 vs Maxwellian)
+-------------------------------------------------
+With kappa = 2:
+- ~10-100x more particles at v > 3*v_th
+- Broader energy distribution
+- Higher peak energies
+- More energetic tail in energy histograms
+
+================================================================================
+9. EXAMPLE CORRECTED INPUT FILE
+================================================================================
+
+
+OLD (INCORRECT):
+----------------
+PartInit          = Maxwell
+DistSpec	= 0	0
+K_Kappa		= 8	8
+
+NEW (CORRECT for kappa):
+------------------------
+PartInit          = mix       ← CHANGED
+DistSpec	= 2	2     ← CHANGED (2 = kappa distribution)
+K_Kappa		= 2	2     ← CHANGED (kappa index = 2)
+
+Alternative (force all species to kappa):
+-----------------------------------------
+PartInit          = kappa
+DistSpec	= 0	0     ← IGNORED when PartInit = kappa
+K_Kappa		= 2	2
+
+================================================================================
+10. RELATED FILES AND FUNCTIONS
+================================================================================
+
+10.1 Key Source Files
+---------------------
+1. include/Particles3D.h
+   - Line 77: void kappa(...) declaration
+   - Line 176: void GenerateUVW(...) declaration
+
+2. particles/Particles3D.cpp
+   - Line 785, 848: void kappa() implementations (two versions)
+   - Line 1346: void KappaDoubleGEM() for GEM case
+   - Line 1455: void KappaDoubleGEM_QOMCutoff() optimized version
+   - Line 4913-5070: void GenerateUVW() - velocity generator
+
+3. include/Particles3Dcomm.h
+   - Defines member variables: k_kappa, distr_type
+
+4. particles/Particles3Dcomm.cpp
+   - Line 135-136: Initialize k_kappa and distr_type from Collective
+
+5. include/Collective.h
+   - Line 482: int getDistrSpec(int i) declaration
+   - Line 483: double getK_Kappa(int i) declaration
+   - Line 912: int *distr_spec member variable
+   - Line 914: double *k_kappa member variable
+
+6. inputoutput/Collective.cpp
+   - Line 178: Read DistSpec from input file
+   - Line 2251: int getDistrSpec(int i) implementation
+   - Line 2252: double getK_Kappa(int i) implementation
+
+7. main/ECsimlib.cpp
+   - Line 404-431: Particle initialization logic
+   - Line 405: Read dis = col->getDistrSpec(i)
+   - Line 408: Call part[i].kappa() if dis == 2
+
+10.2 Initialization Cases
+--------------------------
+The code supports these initialization cases (Case parameter):
+- DoubleHarris: Uses standard initialization + DoubleHarris fields
+- GEM: Special GEM challenge setup
+- Others: Various magnetic configurations
+
+For DoubleHarris case with kappa:
+- Set PartInit = mix
+- Set DistSpec = 2 for kappa species
+- Particles initialized uniformly in space
+- Velocities from kappa distribution via GenerateUVW()
+
+================================================================================
+11. COMPARISON: MAXWELLIAN vs KAPPA IMPLEMENTATION
+================================================================================
+
+11.1 Maxwellian (distr_type == 0 or PartInit == "maxwell")
+-----------------------------------------------------------
+File: particles/Particles3D.cpp, Lines 5048-5070
+
+Algorithm:
+```cpp
+// Box-Muller transform for Gaussian random variables
+harvest = rand() / (double) RAND_MAX;
+prob = sqrt(-2.0 * log(1.0 - .999999 * harvest));
+harvest = rand() / (double) RAND_MAX;
+theta = 2.0 * M_PI * harvest;
+u[counter] = M_u0 + M_uth * prob * cos(theta);
+v[counter] = M_v0 + M_vth * prob * sin(theta);
+// Similar for w
+```
+
+Distribution: f(v) ∝ exp(-v²/(2*v_th²))
+
+11.2 Kappa (distr_type == 2 or PartInit == "kappa")
+----------------------------------------------------
+File: particles/Particles3D.cpp, Lines 4953-5020
+
+Algorithm:
+```cpp
+// Inverse CDF sampling for kappa distribution
+double ax = M_uth*M_uth*2.0*(k_kappa-1.5)/k_kappa;
+harvest = rand() / (double) RAND_MAX;
+theta = 2.0 * M_PI * harvest;
+harvest = rand() / (double) RAND_MAX;
+vthx = sqrt(k_kappa*ax*(pow(harvest,-1.0/(k_kappa-0.5))-1.0))*cos(theta);
+
+// Rejection: only accept if in tail region (vthx > M_uth)
+if(vthx > M_uth || vthy > M_vth || vthz > M_wth) accept;
+else retry;
+```
+
+Distribution: f(v) ∝ [1 + v²/(κ*v_th²)]^(-(κ+1))
+
+Key Difference: Kappa generates ONLY particles in the power-law tail region
+(v > v_th) using rejection method, which is why tail is so prominent.
+
+================================================================================
+12. FREQUENTLY ASKED QUESTIONS
+================================================================================
+
+Q1: Why is my VDF still Maxwellian when I set K_Kappa = 2?
+A1: You need to set PartInit = mix AND DistSpec = 2, not just K_Kappa.
+
+Q2: Can I use different distributions for different species?
+A2: Yes! Set PartInit = mix, then DistSpec = [dist0] [dist1] [dist2] ...
+
+Q3: What's a good kappa value to use?
+A3: Typical values: 2-6 for non-thermal plasmas, 4-10 for moderately non-thermal.
+    kappa = 2 is very non-thermal, kappa = 8 is closer to Maxwellian.
+
+Q4: Does kappa affect the simulation physics?
+A4: Only during initialization. After initialization, particles evolve according
+    to the equations of motion. The initial distribution affects early dynamics.
+
+Q5: Can I use kappa with other Cases (GEM, etc.)?
+A5: Yes, kappa works with any Case. Use PartInit = mix or PartInit = kappa.
+
+Q6: Why does the code reject velocities below v_th?
+A6: The implementation focuses on generating the power-law TAIL specifically.
+    This is by design to emphasize non-thermal populations.
+
+Q7: How do I verify kappa is working?
+A7: Plot velocity distributions and check for power-law tails in log scale.
+    Compare to Maxwellian reference.
+
+================================================================================
+13. RECOMMENDED CONFIGURATION FOR YOUR CASE
+================================================================================
+
+For DH_test_vdf.inp with kappa distribution:
+
+# %%%%%%%%%%%%%% PARTICLES %%%%%%%%%%%%%%%%%
+ns = 2                                # Number of species
+rhoINIT         = 1.0	1.0          # Initial density
+rhoINJECT       = 1.0	1.0          # Injection density
+TrackParticleID = 0    0             # TrackParticleID
+
+# Particle initialization - CRITICAL SETTINGS
+Case              = DoubleHarris
+FieldsInit        = ./data/Initial-Fields_000000.h5
+PartInit          = mix              # ← MUST be "mix" or "kappa"
+
+npcelx          = 32   32            # Particles per cell
+npcely          = 32   32
+npcelz          = 32   32
+NpMaxNpRatio    = 20.0
+
+qom             = -256.0  1.0        # Charge/mass ratio
+uth             = 0.045   0.0063     # Thermal velocity in X
+vth             = 0.045   0.0063     # Thermal velocity in Y
+wth             = 0.045   0.0063     # Thermal velocity in Z
+u0              = 0.0     0.0        # Drift velocity in X
+v0              = 0.0     0.0        # Drift velocity in Y
+w0              = 0.00325 -0.01624   # Drift velocity in Z
+
+# DISTRIBUTION PARAMETERS
+DistSpec	= 2	2                    # ← 2 = kappa for both species
+K_Kappa		= 2	2                    # ← kappa index = 2
+
+================================================================================
+14. PHYSICS NOTES
+================================================================================
+
+14.1 Kappa Distribution Background
+-----------------------------------
+The kappa distribution was introduced by Vasyliunas (1968) to model non-thermal
+particle populations in space plasmas. It combines:
+- A Maxwellian-like core at low energies
+- A power-law tail at high energies
+
+Common in:
+- Solar wind
+- Magnetospheric plasmas
+- Reconnection outflows
+- Shock-accelerated populations
+
+14.2 Energy Considerations
+---------------------------
+Kappa distributions have:
+- Finite moments only for κ > n/2 (where n is moment order)
+- Mean energy: finite for κ > 1.5
+- Higher moments diverge for small κ
+
+For κ = 2:
+- Mean energy is finite
+- Variance is finite
+- Higher moments (kurtosis) diverge → heavy tails
+
+14.3 Simulation Implications
+-----------------------------
+Using κ = 2 means:
+1. More high-energy particles from the start
+2. Faster transport and diffusion
+3. Enhanced wave-particle interactions
+4. Stronger non-ideal effects
+
+May see:
+- Faster reconnection rates
+- Enhanced particle acceleration
+- Non-Maxwellian features in outputs
+
+================================================================================
+15. CONCLUSION AND ACTION ITEMS
+================================================================================
+
+IMMEDIATE ACTION REQUIRED:
+--------------------------
+Change line 12 of inputfiles/DH_test_vdf.inp from:
+
+  PartInit = Maxwell
+
+to:
+
+  PartInit = mix
+
+This single change will activate the kappa distribution for your simulation.
+
+VERIFICATION STEPS:
+-------------------
+1. Make the change above
+2. Rebuild if necessary (may not be needed)
+3. Run the simulation
+4. Check particle output files
+5. Plot velocity distribution functions
+6. Verify power-law tails appear
+
+EXPECTED RESULT:
+----------------
+With PartInit = mix and DistSpec = 2 2 and K_Kappa = 2 2:
+- Both species will use kappa distribution with κ = 2
+- VDFs will show pronounced power-law tails
+- Significantly different from Maxwellian
+
+================================================================================
+END OF DOCUMENT
+================================================================================

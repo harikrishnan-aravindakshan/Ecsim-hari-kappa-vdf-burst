@@ -1,0 +1,126 @@
+# INPUTFILE for Bessel wave in 1D
+
+
+#  %%%%%%%%%%%%%%%%%%% Input/Output flags %%%%%%%%%%%%%%%%%%
+SaveDirName    = data # Output directory
+RestartDirName = data # Restart directory (for WriteMethod=default)
+
+#  %%%%%%%%%%%%%%%%%%% Input/Output flags %%%%%%%%%%%%%%%%%%
+Case              = TestAll                          # Case [ GEM | Dipole | ... ]
+FieldsInit        = ./data/Initial-Fields_000000.h5  # Initial fields h5 file
+PartInit          = maxwell                          # Initial particles [ maxwell | mono | File ]
+PartInj           = maxwell                          # Particle injector [ maxwell | mono ]
+WriteMethod       = h5hut                            # Output method [ default | Parallel ]
+PoissonCorrection = no                               # Poisson correction [ yes | no ]
+LangdonCorrection = 0                                # OPTIONAL (default 0) Langdon correction ( 0 < LangdonCorrection < 0.5 )
+PoissonFreq       = 1      # OPTIONAL (default 1)  Frequency of Poisson correction (cycles)
+PoissonMArho = 1.0         # Moving average parameter for the charge in the Poisson correction
+PoissonMAdiv = 1.0         # Moving average parameter for the divergence in the Poisson correction
+SimulationName    = test                             # Simulation name for the output
+Cylindrical = 1                                      # Cylindrical coordinates (true = 1, false = 0)
+Lagrangian  = 0                                      # OPTIONAL (default 0) Lagrangian frame of reference OPTIONAL 
+ZeroCurrent = 0                                      # OPTIONAL (default 0) 1 -> assure that the inital current is zero
+ 
+#  %%%%%%%%%%%%%%%%%%% TIME %%%%%%%%%%%%%%%%%%
+dt = 1.0        # dt = time step this is still in wp-1
+ncycles = 5     # cycles -- should run to 100us range for steady state
+th = 0.5        # th =   decentering parameter
+c = 1.0         # c = light speed 
+
+#  %%%%%%%%%%%%%%%%%%% SMOOTH %%%%%%%%%%%%%%%%%%
+Smooth = 1.0      # Smoothing value (5-points stencil)
+Nvolte = 6        # Cyles of smoothing and this must be even
+
+# %%%%%%%%%%%%%%%%%% BOX SIZE %%%%%%%%%%%%%%%
+Lx =   20.0        # Lx = simulation box length - x direction in m  
+Ly =   20.0        # Ly = simulation box length - y direction in m
+Lz =   1.0        # Lz = simulation box length - z direction in m  
+
+nxc =  40         # nxc = number of cells - x direction  
+nyc =  40         # nyc = number of cells - y direction
+nzc =  1          # nzc = number of cells - z direction     
+
+
+# %%%%%%%%%%%%%%%%%% MPI TOPOLOGY %%%%%%%%%%%%%%%
+XLEN = 1          # Number of subdomains in the X direction
+YLEN = 1          # Number of subdomains in the X direction
+ZLEN = 1          # Number of subdomains in the X direction
+   
+# %%%%%%%%%%%%%% PARTICLES %%%%%%%%%%%%%%%%%
+#    ns = number of species
+#    0 = electrons
+#    1 = protons
+#    2,3,4,5,... = ions
+ns = 2
+rhoINIT         =    1.0     1.0        # Initial density (make sure you are neutral)
+TrackParticleID =    0       0          # TrackParticleID[species] = 1=true, 0=false 
+npcelx          =    5      5          # Particles per cell in X
+npcely          =    5      5          # Particles per cell in Y
+npcelz          =    1      1          # Particles per cell in Z
+NpMaxNpRatio    =    3.0               # Maximum number of particles allocated
+
+qom             =  -100.0  1.0        # qom = charge to mass ratio for different species 			
+uth             =   0.01    0.001  1      # uth = thermal velocity for different species - Direction X 
+vth             =   0.01    0.001  1      # vth = thermal velocity for different species - Direction Y 
+wth             =   0.01    0.001  1      # wth = thermal velocity for different species - Direction Z
+  
+u0              =   0.0     0.0         # u0 = drift velocity   - Direction X  
+v0              =   0.0     0.0         # v0 = drift velocity   - Direction Y 
+w0              =   0.0     0.0         # w0 = drift velocity   - Direction Z    
+
+# %%%%%%%%%%%%%%% INJECTION %%%%%%%%%%%%%%%%%%%%%%%%%%
+rhoINJECT       =   0     0           # Injected density
+
+
+# %%%%%%%%%%%% Periodicity in each direction %%%%%%%%%%%%%%%
+PERIODICX       = 0                  # In direction X (1=true, 0=false)
+PERIODICY       = 1                  # In direction Y (1=true, 0=false)
+PERIODICZ       = 1                  # In direction Z (1=true, 0=false)
+
+# %%%%%%%%%%%% boundary conditions %%%%%%%%%%%%%%%
+# If the PERIODIC flag is active in the previous section
+# periodic boundary conditions will be imposed
+#
+# PHI Electrostatic Potential     
+# 0,1 = Dirichilet boundary condition ;     
+# 2   = Neumann boundary condition
+    bcPHIfaceXright = 1
+    bcPHIfaceXleft  = 1
+    bcPHIfaceYright = 1
+    bcPHIfaceYleft  = 1
+    bcPHIfaceZright = 1
+    bcPHIfaceZleft  = 1
+    
+#    EM field boundary condition
+#    0 = perfect conductor
+#    1 = magnetic mirror
+    bcEMfaceXright = 0
+    bcEMfaceXleft =  0
+    bcEMfaceYright = 0
+    bcEMfaceYleft =  0
+    bcEMfaceZright = 0
+    bcEMfaceZleft =  0
+    
+#    Particles Boundary condition
+#    0 = exit
+#    1 = perfect mirror
+#    2 = riemission
+    bcPfaceXright = 1
+    bcPfaceXleft =  1
+    bcPfaceYright = 1
+    bcPfaceYleft =  1
+    bcPfaceZright = 1
+    bcPfaceZleft =  1
+
+
+# %%%%%%%%%%%% Numerics options %%%%%%%%%%%%%%%
+verbose                = 1        # Print to video results
+GMREStol               = 1E-16    # GMRES solver stopping criterium tolerance
+NiterMover             = 3        # mover predictor corrector iteration
+FieldOutputCycle       = 1000      # Output for field (if 0 it does not save fields data)
+ParticlesOutputCycle   = 100000   # Output for particles (if 0 it does not save particles data)
+RestartOutputCycle     = 20000    # restart cycle
+DiagnosticsOutputCycle = 1        # Diagnostics cycle
+
+
+

@@ -1,0 +1,146 @@
+# INPUT FILE for standard Weibel instability simulation
+# 2 Species (electrons and ions) with temperature anisotropy
+
+# %%%%%%%%%%%%%%%%%%% Input/Output flags %%%%%%%%%%%%%%%%%%
+SaveDirName    = /Users/harikrishnanaravindakshan/Documents/Post-Doc-Work-Bochum/ECsim-newmaster/data
+RestartDirName = /Users/harikrishnanaravindakshan/Documents/Post-Doc-Work-Bochum/ECsim-newmaster/data
+
+Case              = testSheet
+FieldsInit        = NA
+PartInit          = Maxwellian
+WriteMethod       = default
+PoissonCorrection = no
+PoissonFreq       = 100
+PoissonTimeAvg    = yes
+LangdonCorrection = 0.0
+SimulationName    = WeibelInstability
+Cylindrical       = 0
+Lagrangian        = 0
+ZeroCurrent       = 0
+
+MemPartGb         = -1
+LambdaDamping     = no
+PoissonMArho      = 0.51
+ChargeConserving  = false
+ExactMM           = true
+LumpedMM          = false
+
+# %%%%%%%%%%%%%%%%%%% Weibel Initial Fields %%%%%%%%%%%%%%%%%%
+B0x = 0.0
+B0y = 0.0
+B0z = 0.0
+
+B1x = 0.0
+B1y = 0.0
+B1z = 0.0
+
+E0x = 0.0
+E0y = 0.0
+E0z = 0.0
+
+E0x_ext = 0.0
+E0y_ext = 0.0
+E0z_ext = 0.0
+
+B0x_ext = 0.0
+B0y_ext = 0.0
+B0z_ext = 0.0
+
+delta = 1.0
+
+# %%%%%%%%%%%%%%%%%%% TIME %%%%%%%%%%%%%%%%%%
+dt      = 0.02    # Time step in 1/ωpe units
+ncycles = 20000   # Total simulation cycles
+th      = 0.5     # Theta implicit parameter
+c       = 1.0     # Speed of light
+
+# %%%%%%%%%%%%%%%%%%% SMOOTH %%%%%%%%%%%%%%%%%%
+Smooth      = 0.0
+Nvolte      = 0
+SmoothType  = default
+SmoothCycle = 1
+
+# %%%%%%%%%%%%%%%%%% BOX SIZE %%%%%%%%%%%%%%%
+Lx = 10.0    # Box length ~ 10 c/ωpe
+Ly = 0.1     # Minimal for 1D simulation
+Lz = 0.1     # Minimal for 1D simulation
+
+x_center = 5.0
+y_center = 0.05
+z_center = 0.05
+L_square = 1.0
+
+PartInj     = 0.0
+CoilD       = 0.0
+CoilSpacing = 0.0
+
+nxc = 256    # Number of cells in x
+nyc = 1      # Single cell in y (1D)
+nzc = 1      # Single cell in z (1D)
+
+# %%%%%%%%%%%%%%%%%% MPI TOPOLOGY %%%%%%%%%%%%%%%
+XLEN = 4
+YLEN = 1
+ZLEN = 1
+
+# %%%%%%%%%%%%%% PARTICLES %%%%%%%%%%%%%%%%%
+# 0 = electrons, 1 = ions
+ns = 2
+rhoINIT         = 1.0  1.0
+rhoINJECT       = 0.0  0.0
+TrackParticleID = 0    0
+
+npcelx          = 100  100   # High particle count for noise reduction
+npcely          = 1    1
+npcelz          = 1    1
+NpMaxNpRatio    = 3.0
+
+qom             = -1.0  0.01    # Electrons and ions (mi/me = 100)
+
+# Temperature anisotropy: T_perp/T_parallel = 4
+uth             = 0.1   0.01    # Parallel thermal velocity (x)
+vth             = 0.2   0.02    # Perpendicular thermal velocity (y)
+wth             = 0.2   0.02    # Perpendicular thermal velocity (z)
+
+u0              = 0.0   0.0     # No drift velocities
+v0              = 0.0   0.0
+w0              = 0.0   0.0
+
+# %%%%%%%%%%%% Periodicity in each direction %%%%%%%%%%%%%%%
+PERIODICX = 1
+PERIODICY = 1
+PERIODICZ = 1
+
+# %%%%%%%%%%%% Boundary conditions %%%%%%%%%%%%%%%
+bcPHIfaceXright = 1
+bcPHIfaceXleft  = 1
+bcPHIfaceYright = 1
+bcPHIfaceYleft  = 1
+bcPHIfaceZright = 1
+bcPHIfaceZleft  = 1
+
+bcEMfaceXright = 2
+bcEMfaceXleft  = 2
+bcEMfaceYright = 2
+bcEMfaceYleft  = 2
+bcEMfaceZright = 2
+bcEMfaceZleft  = 2
+
+bcPfaceXright = 2
+bcPfaceXleft  = 2
+bcPfaceYright = 2
+bcPfaceYleft  = 2
+bcPfaceZright = 2
+bcPfaceZleft  = 2
+
+# %%%%%%%%%%%% Numerics options %%%%%%%%%%%%%%%
+verbose                = 1
+Vinj                   = 0.0
+CGtol                  = 1E-6
+GMREStol               = 1E-6
+NiterMover             = 3
+FieldOutputCycle       = 100
+ParticlesOutputCycle   = 1000
+RestartOutputCycle     = 5000
+DiagnosticsOutputCycle = 10
+POISStol               = 1E-6

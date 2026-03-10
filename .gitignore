@@ -1,0 +1,53 @@
+# Build
+**/build*/**
+*.o
+*.a
+*.so
+*.dylib
+
+# macOS
+.DS_Store
+
+# Editor/IDE
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+.claude/
+
+# HDF5 output / simulation data
+data*/
+*.hdf
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Backup files
+*.bak
+*.orig
+ECsim.cpp~
+main/ECsimlib.cpp~
+
+# Generated docs
+html/
+
+# Test output / images in wrong places
+vdf_*.png
+particle_*.png
+harris_kappa_comparison.png
+kappa_convergence_plot.png
+particle_distribution_comparison.png
+include/*.png
+include/*.pdf
+
+# External tarballs (download separately)
+external/*.tar.bz2
+external/*.tar.gz
+external/*.zip
+
+# Misc
+=
+0

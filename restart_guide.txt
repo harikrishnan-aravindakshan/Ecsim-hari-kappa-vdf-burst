@@ -1,0 +1,182 @@
+Guide to Implementing Restart Functionality in ECsim
+
+  This guide explains how to implement and use the restart functionality in ECsim to continue simulations across multiple runs, particularly useful for HPC environments with wall time limitations.
+
+  1. Code Modifications Required (One-time Setup)
+
+  First, you need to make sure your ECsim code has the proper restart functionality implemented:
+
+  1. Add DoubleHarrisWP case to field initialization section in ECsimlib.cpp:
+  // Find this section in ECsimlib.cpp (around line 150)
+  } else if (col->getCase()=="MHDUCLA" || col->getCase()=="GEM"|| col->getCase()=="Discontinuity") {
+
+  // Change it to include DoubleHarrisWP:
+  } else if (col->getCase()=="MHDUCLA" || col->getCase()=="GEM"|| col->getCase()=="Discontinuity" || col->getCase()=="DoubleHarrisWP") {
+  2. Implement WriteRestart function in ECsimlib.cpp:
+  // Find the WriteRestart function in ECsimlib.cpp (around line 1280)
+  void c_Solver::WriteRestart(int cycle) {
+    if (cycle % restart_cycle == 0 && cycle != first_cycle) {
+      if (myrank == 0)
+        cout << " WARNING: Restart writing not implemented." << endl ;
+    }
+  }
+
+  // Replace it with:
+  void c_Solver::WriteRestart(int cycle) {
+    if (cycle % restart_cycle == 0 && cycle != first_cycle) {
+      if (myrank == 0)
+        cout << " Writing restart files at cycle " << cycle << endl;
+
+      // Save the restart files
+      if (cycle == col->getNcycles() + first_cycle - 1) {
+        // Last cycle - save with last_cycle information
+        writeRESTART(RestartDirName, myrank, cycle, ns, mpi, vct, col, grid, EMf, part, true);
+      } else {
+        // Intermediate cycle - save regular restart
+        writeRESTART(RestartDirName, myrank, cycle, ns, mpi, vct, col, grid, EMf, part);
+      }
+    }
+  }
+  3. Rebuild ECsim after making these changes:
+  cd /path/to/ECsim
+  make clean
+  make -j
+
+  2. Running Initial Simulation
+
+  1. Create initial input file (e.g., initial_run.inp):
+  # %%%%%%%%%%%%%%%%%%% Input/Output flags %%%%%%%%%%%%%%%%%%
+  SaveDirName    = /path/to/output/directory
+  RestartDirName = /path/to/output/directory
+
+  Case              = DoubleHarrisWP
+  restart_status    = 0               # Start a new simulation
+  restart_cycle     = 4000            # Save restart files every 4000 cycles
+  SolInit           = no              # Don't initialize from file
+  PartInit          = DoubleGEM_Optimized  # Initial particle distribution
+  WriteMethod       = h5hut
+
+  # [REST OF YOUR PARAMETERS]
+  # ...
+  2. Run the initial simulation:
+  # On your laptop:
+  ./ECsim initial_run.inp
+
+  # On HPC (example SLURM script):
+  #!/bin/bash
+  #SBATCH --time=23:00:00
+  #SBATCH --nodes=2
+  #SBATCH --ntasks-per-node=24
+  #SBATCH --job-name=ECsim_init
+
+  module load mpi/openmpi/4.0.5  # Adjust for your HPC
+
+  mpirun -np 48 ./ECsim initial_run.inp
+
+  3. Continuing the Simulation with Restart
+
+  1. Create restart input file (e.g., restart_run.inp):
+  # %%%%%%%%%%%%%%%%%%% Input/Output flags %%%%%%%%%%%%%%%%%%
+  SaveDirName    = /path/to/output/directory
+  RestartDirName = /path/to/output/directory
+
+  Case              = DoubleHarrisWP
+  restart_status    = 2               # Restart and append
+  restart_cycle     = 4000            # Save restart files every 4000 cycles
+  SolInit           = yes             # Initialize from file
+  FieldsInit        = /path/to/output/directory/DoubleHarris-Fields_XXXXXX.h5
+  PartInit          = File            # Read particles from files
+  WriteMethod       = h5hut
+
+  # [REST OF YOUR PARAMETERS - KEEP IDENTICAL TO INITIAL RUN]
+  # ...
+  1. Replace XXXXXX with the actual cycle number of your latest field file.
+  2. Run the restart simulation:
+  # On your laptop:
+  ./ECsim restart_run.inp
+
+  # On HPC (example SLURM script):
+  #!/bin/bash
+  #SBATCH --time=23:00:00
+  #SBATCH --nodes=2
+  #SBATCH --ntasks-per-node=24
+  #SBATCH --job-name=ECsim_restart
+
+  module load mpi/openmpi/4.0.5  # Adjust for your HPC
+
+  mpirun -np 48 ./ECsim restart_run.inp
+
+  4. HPC Job Chaining (Advanced Usage)
+
+  For long HPC simulations, you can create a job script that automatically submits a follow-up job:
+
+  #!/bin/bash
+  #SBATCH --time=23:00:00
+  #SBATCH --nodes=2
+  #SBATCH --ntasks-per-node=24
+  #SBATCH --job-name=ECsim_chain
+
+  # Load modules
+  module load mpi/openmpi/4.0.5  # Adjust for your HPC
+
+  # Set paths
+  WORK_DIR=/path/to/simulation
+  OUTPUT_DIR=/path/to/output/directory
+
+  # Check if this is a restart
+  if [ ! -f ${WORK_DIR}/job_status.txt ]; then
+    # First run
+    echo "Starting initial run"
+    RUN_FILE=${WORK_DIR}/initial_run.inp
+    echo "restart" > ${WORK_DIR}/job_status.txt
+  else
+    # Find the latest field file
+    LATEST_FIELD=$(ls -t ${OUTPUT_DIR}/DoubleHarris-Fields_*.h5 | head -1)
+
+    # Update the restart input file with the latest field file
+    sed -i "s|FieldsInit.*|FieldsInit = ${LATEST_FIELD}|" ${WORK_DIR}/restart_run.inp
+
+    echo "Starting restart run with ${LATEST_FIELD}"
+    RUN_FILE=${WORK_DIR}/restart_run.inp
+  fi
+
+  # Run the simulation
+  mpirun -np 48 ${WORK_DIR}/ECsim ${RUN_FILE}
+
+  # Check if we need to continue (e.g., if we haven't reached target cycle)
+  # This could be based on the last output file cycle number
+  LATEST_CYCLE=$(ls -t ${OUTPUT_DIR}/DoubleHarris-Fields_*.h5 | head -1 | grep -o '[0-9]\+\.h5' | grep -o '[0-9]\+')
+  TARGET_CYCLE=50000  # Set your target cycle
+
+  if [ "${LATEST_CYCLE}" -lt "${TARGET_CYCLE}" ]; then
+    echo "Submitting continuation job"
+    sbatch $0  # Resubmit this same script
+  else
+    echo "Simulation complete - reached target cycle ${TARGET_CYCLE}"
+  fi
+
+  5. Troubleshooting Restart Issues
+
+  If you encounter problems with restart:
+
+  1. Check if restart files exist:
+  ls -la /path/to/output/directory/restart*.hdf
+  2. Verify field file exists:
+  ls -la /path/to/output/directory/DoubleHarris-Fields_*.h5
+  3. Try restart_status = 1 (restart with new files) instead of 2 (append)
+  4. Check for NaN values in output which indicate numerical instabilities
+  5. If all else fails, run a short simulation with the new WriteRestart implementation, then use those restart files
+
+  6. Key Parameters Explained
+
+  - restart_status:
+    - 0: No restart (start new simulation)
+    - 1: Restart and create new output files
+    - 2: Restart and append to existing output files
+  - restart_cycle: How often to save restart files (e.g., 4000 = every 4000 cycles)
+  - SolInit: Set to "yes" when restarting from field file
+  - PartInit: Set to "File" when restarting to read particles from restart files
+  - FieldsInit: Path to field file to initialize from (use the latest one)
+
+  Remember to always keep a backup of your restart files in case something goes wrong!
+

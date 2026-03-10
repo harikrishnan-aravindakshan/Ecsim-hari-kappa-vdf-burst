@@ -1,0 +1,187 @@
+# INPUT FILE for KH instability
+# 2 Species
+
+
+#  %%%%%%%%%%%%%%%%%%% Input/Output flags %%%%%%%%%%%%%%%%%%
+SaveDirName    = data    # Output directory
+RestartDirName = data    # Restart directory (for WriteMethod=default)
+
+#  %%%%%%%%%%%%%%%%%%% Input/Output flags %%%%%%%%%%%%%%%%%%
+
+Case              = MHDUCLA                             # Case [ GEM | Dipole | ... ]
+FieldsInit        = ./BOW25-Fields_000000.h5 #./Mercury_ani_ions-Fields_000000.h5 # Initial fields h5 file
+PartInit          = FromFieldFile                      # Initial particles [ Maxwell | File ]
+WriteMethod       =  h5hut                        # Output method [ default | Parallel ]
+PoissonCorrection = no                              # Poisson correction [ yes | no ]
+PoissonFreq       = 10      # OPTIONAL (default 1)  Frequency of Poisson correction (cycles)
+LangdonCorrection = 0.0
+SimulationName    = MHDUCLA                       # Simulation name for the output
+Cylindrical       = 0                               # Cylindrical coordinates (true = 1, false = 0)
+Lagrangian        = 0                               # Lagrangian frame of reference
+ZeroCurrent       = 0                               # 1 -> assure that the inital current is zero
+
+
+MemPartGb   = -1   # Maximum memory allocated for the particles per process (Gb). If -1 it is not used
+#ProbesFile = new-2coil-L50-probes.txt     # OPTIONAL (degault no) File with probes coordinates.
+LambdaDamping = no
+ESpotential = no
+
+CurlCurl =false
+RemoveDivE = no
+LumpedMM = false
+ExactMM = false
+
+ChargeConserving =true
+PoissonMArho = 0.01
+PoissonMAdiv = 1.0
+PoissonMAres = 0.01
+
+# set the maximum number of particles allocated  
+NpMaxNpRatio = 12.0
+
+#  %%%%%%%%%%%%%%%%%%% Magnetic Reconnection %%%%%%%%%%%%%%%%%%
+B0x = 0.0097
+B0y = 0.00
+B0z = 0.00
+
+# External magnetic field parameters:
+B1x = 0.00
+B1y = 0.00
+B1z = 0.00
+delta = 0.5
+
+#  %%%%%%%%%%%%%%%%%%% TIME %%%%%%%%%%%%%%%%%%
+#dt = 0.025                   # dt = time step  
+dt = 0.2                # dt = time step  
+ncycles = 80001		     # cycles
+th = 1.0                     # th =   decentering parameter
+c = 1.0                      # c = light speed 
+
+#  %%%%%%%%%%%%%%%%%%% SMOOTH %%%%%%%%%%%%%%%%%%
+Smooth = 1.0           # Smoothing value (5-points stencil)
+Nvolte=0
+cylindrical =0 
+SmoothType  = default    # OPTIONAL (default default) Type of smoothing (default | directional)
+SmoothCycle = 1          # OPTIONAL (default 1) How often he smothing is done
+
+
+
+# %%%%%%%%%%%%%%%%%% BOX SIZE %%%%%%%%%%%%%%%
+Lx =  32.0                  # Lx = simulation box length - x direction   
+Ly =  20.0                 # Ly = simulation box length - y direction
+Lz =  8.0                   # Lz = simulation box length - z direction   
+
+x_center =   1.                  # Lx = simulation box length - x direction in m  
+y_center =   1.                  # Ly = simulation box length - y direction in m
+z_center =   1.                  # Lz = simulation box length - z direction in m  
+L_square =   .1
+
+L_outer =   2.
+InnerObject = none
+
+PartInj		       = 0.0      # Variable UFO
+CoilD = 25.2	       #magnetic coil diameter -- Proposed WB8 simulation dimensions. 
+CoilSpacing= 40.0      #spacing parameter for magnets 
+
+nxc =  800                    # nxc = number of cells - x direction        
+nyc =  260                   # nyc = number of cells - y direction
+nzc =  200                    # nzc = number of cells - z direction   
+
+# %%%%%%%%%%%%%%%%%% MPI TOPOLOGY %%%%%%%%%%%%%%%
+XLEN = 16              # Number of subdomains in the X direction
+YLEN = 20              # Number of subdomains in the X direction
+ZLEN = 8               # Number of subdomains in the X direction
+# %%%%%%%%%%%%%%%%%% PERIODICITY %%%%%%%%%%%%%%%%
+PERIODICX = 0
+PERIODICY = 0
+PERIODICZ = 1
+     
+# %%%%%%%%%%%%%% PARTICLES %%%%%%%%%%%%%%%%%
+#    ns = number of species
+#    0 = electrons
+#    1 = protons
+#    2,3,4,5,... = ions
+ns = 2 
+# Initial density (make sure you are neutral)
+rhoINIT =  1.0	1.0
+# Inject density (make sure you are neutral)
+rhoINJECT =  1.0	1.0
+# TrackParticleID[species] = 1=true, 0=false --> Assign ID to particles 
+TrackParticleID = 0	0
+# npcelx = number of particles per cell - Direction X 
+npcelx =   5	5	
+# npcely = number of particles per cell - Direction Y 
+npcely =   5	5
+# npcelz = number of particles per cell - Direction Z 
+npcelz =   5	5
+# qom = charge to mass ratio for different species 
+qom =  -256.0	1.0
+# Trtio = temeprature ratio with respect to MHD temperature in fluid loading
+Tratio =  0.1	1.0
+# uth = thermal velocity for different species - Direction X  
+#uth  = 0.0225      0.00315
+uth  = 0.0001      6.5e-6
+#uth = .1       .014
+# vth = thermal velocity for different species - Direction Y 
+vth  = 0.0001      6.5e-6
+# wth = thermal velocity for different species - Direction Z 
+wth  = 0.0001      6.5e-6
+# u0 = drift velocity   - Direction X    
+u0 = 0.0	0.0  
+# v0 = drift velocity   - Direction Y    
+v0 = 0.0	0.0   
+# w0 = drift velocity   - Direction Z    
+#w0 = 0.00325	-0.01624
+w0= 0.0     0.0
+
+DistSpec	= 0	0	
+K_Kappa		= 0	0
+
+# %%%%%%%%%%%% boundary conditions %%%%%%%%%%%%%%%
+# If the PERIODIC flag is active in the previous section
+# periodic boundary conditions will be imposed
+#
+# PHI Electrostatic Potential     
+# 0,1 = Dirichilet boundary condition ;     
+# 2   = Neumann boundary condition
+    bcPHIfaceXright = 1
+    bcPHIfaceXleft  = 1
+    bcPHIfaceYright = 1
+    bcPHIfaceYleft  = 1
+    bcPHIfaceZright = 1
+    bcPHIfaceZleft  = 1
+    
+#    EM field boundary condition
+#    0 = perfect conductor
+#    1 = magnetic mirror
+    bcEMfaceXright = 1
+    bcEMfaceXleft =  1
+    bcEMfaceYright = 1
+    bcEMfaceYleft =  1
+    bcEMfaceZright = 1
+    bcEMfaceZleft =  1
+    
+#    Particles Boundary condition
+#    0 = exit
+#    1 = perfect mirror
+#    2 = riemission
+    bcPfaceXright = 2
+    bcPfaceXleft =  2
+    bcPfaceYright = 2
+    bcPfaceYleft =  2
+    bcPfaceZright = 2
+    bcPfaceZleft =  2
+
+
+# %%%%%%%%%%%% Numerics options %%%%%%%%%%%%%%%
+verbose                = 1        # Print to video results
+Vinj                   = 0.0      # Velocity of the injection from the wall
+CGtol                  = 1E-3     # CG solver stopping criterium tolerance
+GMREStol               = 1E-3    # GMRES solver stopping criterium tolerance
+NiterMover             = 3        # mover predictor corrector iteration
+FieldOutputCycle       = 1000       # Output for field
+ParticlesOutputCycle   = 10000     # Output for particles if 1 it doesnt save particles data
+RestartOutputCycle     = 4000     # restart cycle
+DiagnosticsOutputCycle = 1        # Diagnostics cycle
+POISStol = 1e-6
+NiterGMRES	       = 50
