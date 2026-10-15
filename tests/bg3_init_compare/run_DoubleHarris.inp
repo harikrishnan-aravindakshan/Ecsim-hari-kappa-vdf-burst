@@ -1,0 +1,141 @@
+# INPUT FILE for double Harris sheet simulation
+# 2 Species (electrons and positrons) for non-relativistic tearing instability
+
+# %%%%%%%%%%%%%%%%%%% Input/Output flags %%%%%%%%%%%%%%%%%%
+SaveDirName    = tests/bg3_init_compare/run_DoubleHarris 
+RestartDirName = tests/bg3_init_compare/run_DoubleHarris 
+
+Case              = DoubleHarris 
+FieldsInit        = ./data/Initial-Fields_000000.h5
+PartInit          = DoubleGEM
+WriteMethod       = h5hut 
+PoissonCorrection = no
+PoissonFreq       = 100
+PoissonTimeAvg    = yes
+LangdonCorrection = 0.0
+SimulationName    = DoubleHarris
+Cylindrical       = 0
+Lagrangian        = 0
+ZeroCurrent       = 0
+
+MemPartGb         = -1
+LambdaDamping     = no
+PoissonMArho      = 0.51
+ChargeConserving  = false
+ExactMM           = true
+LumpedMM          = false
+
+# %%%%%%%%%%%%%%%%%%% Magnetic Reconnection %%%%%%%%%%%%%%%%%%
+B0x = 0.010825317547305485
+B0y = 0.00
+B0z = 0.032475952642
+
+B1x = 0.000
+B1y = 0.000
+B1z = 0.000
+
+
+delta = 0.5
+
+# %%%%%%%%%%%%%%%%%%% TIME %%%%%%%%%%%%%%%%%%
+dt      = 0.1 # Adjusted for stability (Courant condition)
+ncycles = 500 
+th      = 0.5
+c       = 1.0
+
+# %%%%%%%%%%%%%%%%%%% SMOOTH %%%%%%%%%%%%%%%%%%
+Smooth.     = 1.0
+Nvolte      = 1
+SmoothType  = default
+SmoothCycle = 1
+
+# %%%%%%%%%%%%%%%%%% BOX SIZE %%%%%%%%%%%%%%%
+Lx = 50.0
+Ly = 100.0
+Lz = 1
+
+
+x_center = 15.
+y_center = 20.
+z_center = 0.05
+L_square = 12.
+
+
+PartInj     = 0.0
+CoilD       = 0.0
+CoilSpacing = 0.0
+
+nxc = 200 # Consider increasing to 400 for better resolution
+nyc = 400 # Consider increasing to 800 for better resolution
+nzc = 1
+
+# %%%%%%%%%%%%%%%%%% MPI TOPOLOGY %%%%%%%%%%%%%%%
+XLEN = 2 
+YLEN = 4 
+ZLEN = 1
+
+# %%%%%%%%%%%%%% PARTICLES %%%%%%%%%%%%%%%%%
+# 0 = electrons, 1 = positrons
+ns = 4
+rhoINIT         = 1    1   0.1   0.1
+rhoINJECT       = 1.0  1.0 0.1   0.1
+TrackParticleID = 0    0    0     0
+
+npcelx          = 4 4 4 4 # Increased to reduce noise
+npcely          = 4 4 4 4 
+npcelz          = 1 	1     1     1
+NpMaxNpRatio    = 7
+
+qom             = -256.0 	 	1 			-256		1  # Electron and positron charge/mass ratio
+
+uth             = 0.05	 	0.0069877124296868435   	0.05          0.0069877124296868435
+vth             = 0.05 		0.0069877124296868435   	0.05          0.0069877124296868435
+wth             = 0.05 		0.0069877124296868435   	0.05          0.0069877124296868435
+ 
+u0              = 0.0 				0.0                    0        0
+v0              = 0.0 				0.0		       0        0
+w0              = 0.0036084391824351613        -0.018042195912175804   0        0
+
+# %%%%%%%%%%%% Periodicity in each direction %%%%%%%%%%%%%%%
+PERIODICX = 1
+PERIODICY = 1
+PERIODICZ = 1
+
+# %%%%%%%%%%%% Boundary conditions %%%%%%%%%%%%%%%
+bcPHIfaceXright = 1
+bcPHIfaceXleft  = 1
+bcPHIfaceYright = 1
+bcPHIfaceYleft  = 1
+bcPHIfaceZright = 1
+bcPHIfaceZleft  = 1
+
+bcEMfaceXright = 1
+bcEMfaceXleft  = 1
+bcEMfaceYright = 1
+bcEMfaceYleft  = 1
+bcEMfaceZright = 1
+bcEMfaceZleft  = 1
+
+bcPfaceXright = 2
+bcPfaceXleft  = 2
+bcPfaceYright = 2
+bcPfaceYleft  = 2
+bcPfaceZright = 1
+bcPfaceZleft  = 1
+
+# %%%%%%%%%%%% Numerics options %%%%%%%%%%%%%%%
+verbose                = 1
+Vinj                   = 0.0
+CGtol                  = 1E-3
+GMREStol               = 1E-9
+NiterMover             = 3
+FieldOutputCycle       = 50 
+ParticlesOutputCycle   = 100000 
+RestartOutputCycle     = 100000 
+DiagnosticsOutputCycle = 1
+POISStol               = 1E-6
+
+# %%%%%%%%%%%% VDF Output %%%%%%%%%%%%%%%
+#VDFOutputCycle = 500
+#DistNbins      = 10000
+

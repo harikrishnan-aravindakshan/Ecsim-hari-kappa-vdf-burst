@@ -3399,9 +3399,12 @@ void EMfields3D::initDoublePeriodicHarrisDivFree(VirtualTopology3D * vct, Grid *
   // Same as initDoublePeriodicHarrisWithGaussianHumpPerturbation (Case = DoubleHarris), except that the
   // X-point perturbation is the curl of a flux function A_z, taken with the code's own curlN2C:
   // div(B) = 0 to round-off (the DoubleHarris perturbation has max|div B| ~ 0.017 B0x/d_i).
-  //   A_z = psi0 [ hB cos(kx xM) cos(ky yB) - hT cos(kx xS) cos(ky yT) ],  kx = 2 pi/Lx, ky = pi/Ly,
-  //   hB, hT = the same Gaussian humps, B_pert = curl(A_z z) = (dA_z/dy, -dA_z/dx, 0).
-  // psi0 is set so that max|B_pert| = pertX * B0x, the nominal amplitude of the DoubleHarris case.
+  //   A_z = psi0 [ exp(-xM^2/deltax^2) cos(kx xM) sech^2(yB/delta) - (same at the top sheet) ],  kx = 2 pi/Lx,
+  //   B_pert = curl(A_z z) = (dA_z/dy, -dA_z/dx, 0).
+  // The sech^2 profile in y is the sheet density profile: the perturbation current then falls off like the
+  // sheet density, so the drift J_s/rho_s given by the particle loader stays bounded (the Gaussian hump in y
+  // of DoubleHarris gives drifts > c a few d_i outside the sheet, where rho_s ~ 0).
+  // psi0 is set so that max|dB_y| equals the max|dB_y| of the DoubleHarris perturbation (same X-line field).
   // perturbation localized in X
   const double pertX = 0.2;
   const double deltax = 8. * delta;
@@ -3427,6 +3430,7 @@ void EMfields3D::initDoublePeriodicHarrisDivFree(VirtualTopology3D * vct, Grid *
       cout << "-------------------------" << endl;
     }
     // densities (as in DoubleHarris), E = 0, flux function A_z of the perturbation on the nodes
+    double dByOldMax = 0.0;
     for (int i = 0; i < nxn; i++)
       for (int j = 0; j < nyn; j++)
         for (int k = 0; k < nzn; k++) {
@@ -3450,12 +3454,19 @@ void EMfields3D::initDoublePeriodicHarrisDivFree(VirtualTopology3D * vct, Grid *
           Ey[i][j][k] = 0.0;
           Ez[i][j][k] = 0.0;
 
+          // dB_y of the DoubleHarris perturbation, only to set the amplitude
           const double humpB = exp(-(xM / deltax) * (xM / deltax) - (yB / deltay) * (yB / deltay));
           const double humpT = exp(-(xS / deltax) * (xS / deltax) - (yT / deltay) * (yT / deltay));
+          const double dByOld = (B0x * pertX) * (humpB * sin(2 * M_PI * xM / Lx) * cos(M_PI * yB / Ly)
+                                               - humpT * sin(2 * M_PI * xS / Lx) * cos(M_PI * yT / Ly));
+          dByOldMax = max(dByOldMax, fabs(dByOld));
+
+          const double sechB = 1. / cosh(yBd);
+          const double sechT = 1. / cosh(yTd);
           tempXN[i][j][k] = 0.0;
           tempYN[i][j][k] = 0.0;
-          tempZN[i][j][k] = humpB * cos(2 * M_PI * xM / Lx) * cos(M_PI * yB / Ly)
-                          - humpT * cos(2 * M_PI * xS / Lx) * cos(M_PI * yT / Ly);
+          tempZN[i][j][k] = exp(-(xM / deltax) * (xM / deltax)) * cos(2 * M_PI * xM / Lx) * sechB * sechB
+                          - exp(-(xS / deltax) * (xS / deltax)) * cos(2 * M_PI * xS / Lx) * sechT * sechT;
 
           Bx_ext[i][j][k] = 0;
           By_ext[i][j][k] = 0;
@@ -3463,16 +3474,17 @@ void EMfields3D::initDoublePeriodicHarrisDivFree(VirtualTopology3D * vct, Grid *
         }
     communicateNodeBC(nxn, nyn, nzn, tempZN, col->bcBz[0],col->bcBz[1],col->bcBz[2],col->bcBz[3],col->bcBz[4],col->bcBz[5], vct);
 
-    // perturbation on the centers: curl of (0, 0, A_z) with psi0 = 1, then normalise its peak to pertX * B0x
+    // perturbation on the centers: curl of (0, 0, A_z) with psi0 = 1, then normalise max|dB_y| to the DoubleHarris value
     grid->curlN2C(tempXC, tempYC, tempZC, tempXN, tempYN, tempZN);
     double peak = 0.0;
     for (int i = 1; i < nxc - 1; i++)
       for (int j = 1; j < nyc - 1; j++)
         for (int k = 1; k < nzc - 1; k++)
-          peak = max(peak, sqrt(tempXC[i][j][k] * tempXC[i][j][k] + tempYC[i][j][k] * tempYC[i][j][k]));
-    double gpeak;
+          peak = max(peak, fabs(tempYC[i][j][k]));
+    double gpeak, target;
     MPI_Allreduce(&peak, &gpeak, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-    const double psi0 = (gpeak > 0.0) ? pertX * B0x / gpeak : 0.0;
+    MPI_Allreduce(&dByOldMax, &target, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    const double psi0 = (gpeak > 0.0) ? target / gpeak : 0.0;
 
     // B on the centers = Harris + guide field + perturbation; Harris depends on y only, so its discrete div is 0
     for (int i = 0; i < nxc; i++)
@@ -3497,7 +3509,7 @@ void EMfields3D::initDoublePeriodicHarrisDivFree(VirtualTopology3D * vct, Grid *
     communicateNodeBC(nxn, nyn, nzn, Bzn, col->bcBz[0],col->bcBz[1],col->bcBz[2],col->bcBz[3],col->bcBz[4],col->bcBz[5], vct);
 
     if (vct->getCartesian_rank() == 0)
-      cout << "Divergence-free perturbation: psi0 = " << psi0 << " (max|B_pert| = " << pertX * B0x << ")" << endl;
+      cout << "Divergence-free perturbation: psi0 = " << psi0 << " (max|dB_y| = " << target << ")" << endl;
 
     for (int is = 0; is < ns; is++)
       grid->interpN2C(rhocs, is, rhons);
