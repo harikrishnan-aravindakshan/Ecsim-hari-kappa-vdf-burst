@@ -1,0 +1,313 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,breaklines=true,
+        frame=single,framerule=0.3pt,rulecolor=\color{gray},
+        keywordstyle=\color{blue!60!black},commentstyle=\color{gray!70!black}}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}\allowbreak}
+\newcommand{\Ev}{\mathbf{E}}
+\newcommand{\xv}{\mathbf{x}}
+
+\title{Gauss's-law particle-position correction in ECsim:\\
+the approximate global method of Chen \& T\'oth (2019)}
+\author{Draft --- branch \code{feature/gauss-global-correction} of \code{Ecsim-hari-kappa-vdf-burst}}
+\date{15 October 2026}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\begin{abstract}
+ECsim conserves energy but has no mechanism that keeps $\nabla\cdot\Ev = 4\pi\rho$.
+Chen \& T\'oth~\cite{chen2019} restore Gauss's law by displacing particles
+rather than modifying $\Ev$, so the energy conservation of the scheme is untouched.
+This note summarises their approximate global correction (their Sec.~2.3.2), lists
+how it differs from the correction already present in ECsim (\code{ChargeConserving}),
+documents every code change on the new branch, and reports a 2D test with the
+correction off and on.
+\end{abstract}
+
+%======================================================================
+\section{Why ECsim violates Gauss's law}
+%======================================================================
+Taking the divergence of Amp\`ere's law and using $\partial_t\rho + \nabla\cdot\mathbf{J}=0$
+gives $\partial_t(\nabla\cdot\Ev - 4\pi\rho)=0$, so Gauss's law holds for all time if it
+holds initially \emph{and} the current that drives $\Ev$ is the one that moves the charge.
+In ECsim the field equation is driven by the implicit current $\bar{\mathbf{J}}$ built from
+the mass matrices at $\xv^{n+1/2}$. That current is chosen for energy conservation; it does
+not satisfy the discrete continuity equation for the charge that the particles actually
+deposit after the push. The mismatch between $\nabla\cdot\bar{\mathbf{J}}$ and
+$-\partial_t\rho$ accumulates in $\nabla\cdot\Ev - 4\pi\rho$, and nothing in the base
+scheme removes it~\cite{chen2019}.
+
+Smoothing of $\bar{\mathbf{J}}$ (\code{Smooth} $<1$, applied in \code{MaxwellSource})
+adds a second, independent source of mismatch, because $\Ev$ then responds to the smoothed
+current while $\rho$ is deposited from unsmoothed particles.
+
+\subsection*{Options already in the code}
+\begin{tabular}{@{}p{0.27\textwidth}p{0.68\textwidth}@{}}
+\toprule
+Deck key & What it does \\
+\midrule
+\code{PoissonCorrection = yes} & Field correction: a Poisson potential enters the $\Ev$ solve
+  (\code{MaxwellSource}). Needs PETSc. Changes $\Ev$, so it breaks exact energy conservation. \\
+\code{LangdonCorrection} $>0$ & Langdon (1992) local field correction, also on $\Ev$. \\
+\code{RemoveDivE} & Treatment of the grad-div term in the field operator (iPIC3D style). \\
+\code{ChargeConserving = true} & Particle shift, the paper's \emph{local} variant (Sec.~2.3.3),
+  with the differences listed in Sec.~\ref{sec:local}. Default \code{true}. \\
+\bottomrule
+\end{tabular}
+
+%======================================================================
+\section{The method of Chen \& T\'oth (2019), Sec.~2.3.2}
+%======================================================================
+Time levels follow ECsim: positions at half steps, $\Ev$ and velocities at integer steps.
+Let $\tilde\rho^{\,n+3/2}$ be the charge density of the particles after the push, before
+correction, and $\rho^{n+1/2}$ the density at the start of the cycle.
+
+\paragraph{Charge at the field time level} (their eq.~38)
+\begin{equation}
+\tilde\rho_c^{\,n+1} = \gamma\,\tilde\rho_c^{\,n+3/2} + (1-\gamma)\,\rho_c^{\,n+1/2},
+\qquad \gamma = 0.51,
+\label{eq:rho}
+\end{equation}
+where the subscript $c$ denotes cell centres. $\gamma=0.5$ would be second-order accurate;
+the authors found $0.51$ suppresses oscillations.
+
+\paragraph{Poisson problem} (their eq.~36), on cell centres:
+\begin{equation}
+\nabla^2\phi = \nabla\cdot\Ev^{n+1} - 4\pi\tilde\rho_c^{\,n+1}.
+\label{eq:poisson}
+\end{equation}
+The Boris correction would now set $\Ev\to\Ev-\nabla\phi$. Instead, the particles are
+displaced so that the new density satisfies
+$\rho^{n+3/2} = \tilde\rho^{\,n+3/2} + \nabla^2\phi/(4\pi\gamma)$ (their eq.~39);
+inserting this in~\eqref{eq:rho} gives $\nabla\cdot\Ev^{n+1} = 4\pi\rho_c^{n+1}$ exactly.
+
+\paragraph{Displacement} A displacement $\Delta\xv_p$ of the electrons around a point acts
+as a ``virtual current'' $\rho_e\Delta\xv_p$. Combining with the required density change,
+and approximating $\rho_e$ by its value at the closest node $\rho_{e,g}$,
+\begin{equation}
+\Delta\xv_p = -\,\frac{\epsilon}{4\pi\gamma\,\rho_{e,g}}\,\nabla\phi,
+\qquad \epsilon = 0.9,
+\label{eq:dx}
+\end{equation}
+where $\epsilon<1$ is a partial correction to avoid overshoot (their eq.~45).
+Only electrons are displaced.
+
+\paragraph{Sign.} The paper writes eq.~41 as
+$\rho^{n+3/2}(\tilde\xv+\Delta\xv)-\tilde\rho^{\,n+3/2}(\tilde\xv) = +\nabla\cdot(\Delta t_v\mathbf{j}_v)$
+and obtains eq.~44 with a plus sign. Charge conservation gives the opposite sign:
+moving a charge density $\rho_e$ by $\Delta\xv$ changes it by
+$\delta\rho = -\nabla\cdot(\rho_e\Delta\xv)$. Requiring
+$\delta\rho = \nabla^2\phi/(4\pi\gamma)$ then gives
+$\rho_e\Delta\xv = -\nabla\phi/(4\pi\gamma)$, i.e.\ eq.~\eqref{eq:dx} with the minus sign.
+The implementation uses the minus sign. The test in Sec.~\ref{sec:test} confirms it: the
+residual decreases relative to the uncorrected run (with the wrong sign it would grow).
+
+\paragraph{Discretisation of $\nabla\phi$} (their Sec.~2.3.3, Fig.~2). For
+$\partial\phi/\partial x$ at the particle, $\phi$ is linearly interpolated in $y$ and $z$ to
+the particle's $(y_p,z_p)$ on the two cell-centre planes that bracket $x_p$, and the
+difference is divided by $\Delta x$. Likewise for $y$ and $z$.
+
+\paragraph{Limiter} (their Sec.~2.3.4): $|\Delta x_{p}|\le c_0\,\Delta x$ per direction,
+$c_0=0.1$. The linearisation behind~\eqref{eq:dx} fails when a particle crosses a cell centre,
+which large displacements in rarefied regions would do.
+
+%======================================================================
+\section{How the existing \code{ChargeConserving} option differs}
+\label{sec:local}
+%======================================================================
+For reference, the correction already in ECsim (\code{Particles3D::updatePosition},
+\code{EMfields3D::divergenceOfE}) is a variant of the paper's \emph{local} method
+(their eqs.~46--47), with these differences:
+\begin{itemize}
+\item the residual uses moving averages of $\rho$ (\code{PoissonMArho}) and
+  $\nabla\cdot\Ev$ (\code{PoissonMAdiv}), not eq.~\eqref{eq:rho}, and the charge
+  after the push never enters;
+\item the shift is added inside the push using the residual from \emph{before} the push;
+\item every species is shifted, each against the full residual, normalised by its own density;
+\item the effective gain is $0.5\times$\code{PoissonMAres} (default $0.005$) and the shift is
+  capped by $|v|\Delta t$;
+\item the per-particle displacement variables are shared across OpenMP threads (data race).
+\end{itemize}
+The new option is independent of it. Running both at once stacks two corrections; the code
+prints a warning in that case.
+
+%======================================================================
+\section{Implementation}
+%======================================================================
+\subsection{Where it sits in the cycle}
+\begin{enumerate}
+\item \code{GatherMoments}: moments at $\xv^{n+1/2}$; \code{rhoc} $=\rho_c^{n+1/2}$.
+\item \code{CalculateField}: $\Ev^{n+1}$ (stored in \code{Ex,Ey,Ez}), $\mathbf{B}^{n+1}$.
+\item \code{ParticlesMover}: $\mathbf{v}^{n+1}$, $\xv^{n+3/2}$.
+\item \textbf{new:} \code{GaussCorrectionGlobal} (if \code{GaussCorrection = global}):
+  deposit $\tilde\rho^{\,n+3/2}$, solve~\eqref{eq:poisson}, shift electrons by~\eqref{eq:dx}.
+\item \textbf{new, optional:} \code{GaussDiagnostic} (if \code{GaussDiagnostic} $>0$):
+  residual of~\eqref{eq:poisson} with the final positions.
+\item \code{InjectBoundaryParticles}, output, next cycle.
+\end{enumerate}
+Neither $\Ev$, $\mathbf{B}$ nor any velocity is changed, so the energy budget of the cycle
+is unchanged; only positions move.
+
+\subsection{Files and edits}
+{\small
+\begin{tabular}{@{}p{0.30\textwidth}p{0.66\textwidth}@{}}
+\toprule
+File & Edit and reason \\
+\midrule
+\code{include/Collective.h}\newline \code{inputoutput/Collective.cpp} &
+  Read \code{GaussCorrection} (\code{no}$\mid$\code{global}, default \code{no}),
+  \code{GaussEpsilon} (0.9), \code{GaussGamma} (0.51), \code{GaussMaxShift} (0.1),
+  \code{GaussDiagnostic} (0); getters; print the settings at start-up; warn if
+  \code{ChargeConserving} is also on. This is the on/off switch in the deck. \\
+\code{include/EMfields3D.h}\newline \code{fields/EMfields3D.cpp} &
+  New arrays \code{phiGauss}, \code{gaussRhs} (centres) and \code{rhoeGauss} (nodes),
+  allocated in the constructor and freed in the destructor.
+  New \code{gaussResidual}: builds the right-hand side of~\eqref{eq:poisson} from
+  \code{rhon}, \code{rhoc} and \code{Ex,Ey,Ez} with the existing \code{interpN2C} and
+  \code{divN2C} stencils, and returns its mean, rms and maximum.
+  New \code{gaussGlobalPhi}: sums the electron species into \code{rhoeGauss}, calls
+  \code{gaussResidual}, removes the mean in a fully periodic box (the periodic Laplacian is
+  singular; a uniform charge excess cannot be removed by displacements anyway), and solves
+  with the built-in \code{GMRES} and the existing \code{PoissonImage} operator (same
+  Laplacian and boundary handling as the Poisson correction; no PETSc needed).
+  New \code{writeGaussResidual} (diagnostic). Getters \code{getPhiGauss},
+  \code{getRhoeGauss}. \\
+\code{include/Particles3D.h}\newline \code{particles/Particles3D.cpp} &
+  New \code{correctPositionGauss}: for each particle of the species, the bracketing cell
+  centres, the interpolated $\nabla\phi$ of Sec.~2.3.3, $\rho_{e,g}$ at the closest node,
+  eq.~\eqref{eq:dx}, the limiter; then \code{fixPosition} and the same MPI particle
+  communication loop as \code{updatePosition}. All per-particle variables are local to the
+  OpenMP loop; the clip count uses a reduction. \\
+\code{include/ECsim.h}\newline \code{main/ECsimlib.cpp} &
+  New \code{c_Solver::GaussCorrectionGlobal}: zero and re-deposit the charge of all species
+  (\code{computeCharge}, \code{communicateGhostP2G_Rho}, \code{sumOverSpecies_Rho}),
+  flag species with \code{qom} $<0$ as electrons, call \code{gaussGlobalPhi}, then
+  \code{correctPositionGauss} for each electron species, and print how many displacements
+  hit the limiter. New \code{c_Solver::GaussDiagnostic}. Both are called in
+  \code{ParticlesMover} right after the position update. \\
+\bottomrule
+\end{tabular}
+
+\medskip
+Total: 8 files, about 290 added lines, nothing removed. With \code{GaussCorrection = no}
+and \code{GaussDiagnostic = 0} (the defaults) the code path is identical to the baseline.
+
+\subsection{Side effects on other parts of the code}
+\begin{itemize}
+\item \code{rhons}, \code{rhon}, \code{Nns} are overwritten by the extra deposit. They are
+  recomputed in \code{GatherMoments} (next cycle) and \code{GatherMoments_extra} (output),
+  so nothing downstream sees the intermediate values. \code{rhoc} is read, not modified.
+\item \code{InjectBoundaryParticles} runs after the correction; with open boundaries the
+  injected particles are not corrected until the next cycle.
+\item Non-periodic boxes: \code{PoissonImage} imposes $\phi=0$ on the ghost centres outside
+  the domain; the mean is not removed. Not tested.
+\item Cylindrical geometry and the \code{PC_MOVER} build are not adapted.
+\item Cost per cycle: one extra charge deposit and one Poisson solve
+  (Sec.~\ref{sec:test}).
+\end{itemize}
+
+\subsection{Deck switches}
+\begin{lstlisting}[columns=fixed]
+ChargeConserving  = false    # existing local correction, keep off
+GaussCorrection   = global   # [ no | global ]
+GaussEpsilon      = 0.9      # partial correction, eq. (45)
+GaussGamma        = 0.51     # time interpolation, eq. (38)
+GaussMaxShift     = 0.1      # max displacement per direction [cells]
+GaussDiagnostic   = 50       # optional: residual rms every cycle, maps every 50 cycles
+\end{lstlisting}
+
+%======================================================================
+\section{Test: correction off vs on}
+\label{sec:test}
+%======================================================================
+\paragraph{Setup.} 2D periodic double Harris (\code{Case = DoubleHarris}, two species,
+$q/m_e=-256$), $L_x\times L_y = 30\times 40\,d_i$, $64\times64$ cells, 64 particles per cell
+per species, $\Delta t\,\omega_{pi}=0.125$, $\theta=1$, $B_g/B_0=2.30$, $\delta=0.5$,
+\code{Smooth = 1.0}, \code{ChargeConserving = false}, one MPI rank, 299 cycles.
+Decks \code{tests/gauss_global/DH_gauss_off.inp} and \code{DH_gauss_on.inp} differ only in
+\code{GaussCorrection}. Both runs use \code{GaussDiagnostic = 50}; the residual is
+$\nabla\cdot\Ev^{n+1}-4\pi\tilde\rho_c^{\,n+1}$ of eq.~\eqref{eq:poisson} with the
+\emph{final} particle positions of each cycle, computed the same way in both runs.
+The HDF5 writers (\code{h5hut}, \code{default}) do not run on the local Mac build
+(H5hut segfaults in \code{h5_initialize}, the PSK writer aborts in
+\code{MPI_Comm_create_keyval}), which is why the residual is written as text.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{gauss_residual_off_vs_on.png}
+\caption{Top: rms and maximum of $\nabla\cdot\Ev-4\pi\rho$ per cycle. Bottom: residual on
+the cell centres at $t\,\omega_{pi}=31.25$, same colour scale.}
+\label{fig:res}
+\end{figure}
+
+\medskip\noindent{\small\setlength{\tabcolsep}{4pt}\begin{tabular}{@{}lcccccc@{}}
+\toprule
+cycle & 1 & 10 & 50 & 100 & 200 & 299 \\
+\midrule
+rms, off & 6.76 & 6.75 & 6.72 & 6.64 & 6.50 & 6.46 \\
+rms, on & 4.23 & 1.06 & 0.77 & 0.73 & 0.70 & 0.32 \\
+clipped shifts (on) & 91\,\% & 82\,\% & 69\,\% & 54\,\% & 22\,\% & 1\,\% \\
+\bottomrule
+\end{tabular}}\\[2pt]
+{\small rms values in units of $10^{-3}$.}
+
+\paragraph{What the test shows.}
+\begin{itemize}
+\item At the end, the rms residual is 20 times smaller with the correction
+  ($3.2\times10^{-4}$ vs $6.5\times10^{-3}$) and the maximum 16 times smaller.
+\item Without the correction the residual is \emph{flat} from the first cycle and sits in
+  the two current sheets (Fig.~\ref{fig:res}, bottom left). It is the charge noise of the
+  initial loading, for which $\Ev=0$ at $t=0$ is not the Poisson solution; $\Ev$ is driven
+  only by $\bar{\mathbf J}$ and never removes it. This run is too short to show the secular
+  growth discussed by Chen \& T\'oth. The test therefore shows that the correction removes
+  an existing violation and keeps it low; it does not yet show the long-time behaviour.
+\item The correction is limiter-bound for the first $\sim$250 cycles: most electron
+  displacements hit $0.1\,\Delta x$. The plateau at $7\times10^{-4}$ ends when the clipped
+  fraction drops below $\sim$20\,\% ($t\,\omega_{pi}\approx30$).
+\item The sign of eq.~\eqref{eq:dx} is confirmed: the residual after the correction is
+  below the residual before it in every cycle (e.g.\ cycle 1: $6.76\to4.23\times10^{-3}$).
+\item Energy: total energy changes by $-1.653\times10^{-4}$ (off) and $-1.665\times10^{-4}$
+  (on) of its initial value over the run. The correction does not degrade energy
+  conservation, as expected since only positions move.
+\item Cost: the Poisson GMRES needs $\sim$300 iterations per cycle (Maxwell: $\sim$11).
+  On this $64\times64$ grid the run took 338\,s vs 322\,s (+5\,\%; both runs include the
+  diagnostic's extra deposit).
+\end{itemize}
+
+
+%======================================================================
+\section{Open points}
+%======================================================================
+\begin{itemize}
+\item \textbf{Long-time test.} Run long enough (and with reconnection developing) to see
+  whether the uncorrected residual grows, and whether the corrected one stays bounded.
+\item \textbf{Initial state.} Most of the residual here is inherited from $t=0$. Starting from
+  a Poisson-consistent $\Ev$, or letting the correction run during the first cycles only,
+  are alternatives worth comparing.
+\item \textbf{Poisson cost in 3D.} 300 unpreconditioned GMRES iterations per cycle will matter
+  for large 3D boxes; warm-starting from the previous $\phi$ or a preconditioner would help.
+  PETSc was not used.
+\item \textbf{Limiter.} With 64 particles per cell the limiter controls the first phase.
+  How the clipped fraction behaves in your production runs (density contrast, lobes) should
+  be checked before relying on the correction there.
+\item \textbf{Not tested:} several MPI ranks, OpenMP threads, non-periodic boundaries,
+  injection, more than one electron species, \code{PC_MOVER} builds, restarts.
+\item \textbf{Paper eq.~44 sign.} Worth a second look against the authors' code (BATS-R-US /
+  FLEKS, open source) to confirm the sign convention there.
+\end{itemize}
+
+
+\begin{thebibliography}{9}
+\bibitem{chen2019} Y.~Chen and G.~T\'oth, Gauss's Law satisfying Energy-Conserving
+Semi-Implicit Particle-in-Cell method, \emph{J.~Comput.\ Phys.} \textbf{386}, 632--652 (2019).
+\end{thebibliography}
+\end{document}
