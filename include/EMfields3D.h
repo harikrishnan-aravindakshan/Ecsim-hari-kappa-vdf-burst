@@ -604,6 +604,16 @@ class EMfields3D                // :public Field
 
 
     void divergenceOfE(Grid* grid, VirtualTopology3D * vct, double ma);
+    /*! Gauss's law correction (Chen & Toth 2019, Sec. 2.3.2): solve eq. (36) for phiGauss */
+    void gaussGlobalPhi(Grid* grid, VirtualTopology3D * vct, Collective *col, const bool *isElectron);
+    /*! Gauss's law residual div(E^{n+1}) - 4 pi rho~_c^{n+1} on the centers (into gaussRhs); returns global mean, rms, max */
+    void gaussResidual(Grid* grid, Collective *col, double &mean, double &rms, double &maxabs);
+    /*! write the Gauss's law residual (diagnostic) */
+    void writeGaussResidual(Grid* grid, VirtualTopology3D * vct, Collective *col, int cycle, bool writeMap);
+    /*! potential of the Gauss's law correction, defined on centers */
+    double ***getPhiGauss();
+    /*! electron charge density used by the Gauss's law correction, defined on nodes */
+    double ***getRhoeGauss();
     void divergenceOfB(Grid* grid, VirtualTopology3D * vct);
     void timeAveragedRho(Grid* grid, VirtualTopology3D * vct, double ma);
     void timeAveragedDivE(Grid* grid, VirtualTopology3D * vct, double ma);
@@ -887,6 +897,11 @@ class EMfields3D                // :public Field
 
     /** Electrostatic potential, defined on centers */
     double ***Phic;
+
+    /** Gauss's law correction: potential and source (centers), electron charge density (nodes) */
+    double ***phiGauss;
+    double ***gaussRhs;
+    double ***rhoeGauss;
 
     /** Charge removed in each cell */
     double ****Qrem;

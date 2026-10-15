@@ -122,6 +122,8 @@ class Particles3D:public Particles3Dcomm {
     int updateVelocity(Collective * col, Grid * grid, VirtualTopology3D * vct, Field * EMf);
     int updateVelocity_rel(Collective * col, Grid * grid, VirtualTopology3D * vct, Field * EMf);
     int updatePosition(Grid * grid, VirtualTopology3D * vct, Field * EMf);
+    /*! Gauss's law correction (Chen & Toth 2019, Sec. 2.3.2): displace the particles by eq. (45) */
+    int correctPositionGauss(Grid * grid, VirtualTopology3D * vct, Field * EMf, Collective * col, long long &nclip);
     int mover_PC_sub(Grid * grid, VirtualTopology3D * vct, Field * EMf) ;
 
     void applyDragInsideSphere(Grid * grid, VirtualTopology3D * vct, double R, double x_center, double y_center, double z_center);

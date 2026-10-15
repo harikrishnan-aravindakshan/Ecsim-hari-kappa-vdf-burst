@@ -142,6 +142,11 @@ void Collective::ReadInput(string inputfile) {
 
     LangdonCorrection = config.read<double>("LangdonCorrection", 0);
     ChargeConserving = config.read<bool>("ChargeConserving", true);
+    GaussCorrection   = config.read<string>("GaussCorrection", "no");
+    GaussEpsilon      = config.read<double>("GaussEpsilon", 0.9);
+    GaussGamma        = config.read<double>("GaussGamma", 0.51);
+    GaussMaxShift     = config.read<double>("GaussMaxShift", 0.1);
+    GaussDiagnostic   = config.read<int>("GaussDiagnostic", 0);
     SymmetricParticles = config.read<bool>("SymmetricParticles", true);
     RemoveDivE        = config.read<string>("RemoveDivE","no");
     CurlCurl        = config.read<bool>("CurlCurl",false);
@@ -1399,6 +1404,12 @@ void Collective::Print() {
   cout << "Scheme for discretization: "<< Scheme << endl;
   cout << "Simulation name   : " << SimName << endl;
   cout << "Poisson correction: " << PoissonCorrection << endl;
+  cout << "Gauss correction  : " << GaussCorrection;
+  if (GaussCorrection == "global")
+    cout << " (epsilon = " << GaussEpsilon << ", gamma = " << GaussGamma << ", max shift = " << GaussMaxShift << " cell)";
+  cout << endl;
+  if (GaussCorrection == "global" && ChargeConserving)
+    cout << "WARNING: GaussCorrection = global and ChargeConserving = true: two position corrections are active" << endl;
   cout << "---------------------" << endl;
   cout << "Check Simulation Constraints" << endl;
   cout << "---------------------" << endl;
@@ -2249,6 +2260,11 @@ double Collective::getPoissonMArho() { return PoissonMArho;}
 double Collective::getPoissonMAdiv() { return PoissonMAdiv;}
 double Collective::getPoissonMAres() { return PoissonMAres;}
 bool Collective::getChargeConserving(){return ChargeConserving;}
+string Collective::getGaussCorrection() { return GaussCorrection; }
+double Collective::getGaussEpsilon() { return GaussEpsilon; }
+double Collective::getGaussGamma() { return GaussGamma; }
+double Collective::getGaussMaxShift() { return GaussMaxShift; }
+int Collective::getGaussDiagnostic() { return GaussDiagnostic; }
 bool Collective::getSymmetricParticles(){return SymmetricParticles;}
 string Collective::getRemoveDivE() { return RemoveDivE; }
 bool Collective::getCurlCurl() { return CurlCurl; }

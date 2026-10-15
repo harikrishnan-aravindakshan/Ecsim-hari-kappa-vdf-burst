@@ -275,6 +275,12 @@ EMfields3D::EMfields3D(Collective * col, Grid * grid, VirtualTopology3D* vct) {
   pZZsn = newArr4(double, ns, nxn, nyn, nzn);
 
   Phic = newArr3(double, nxc, nyc, nzc);
+  phiGauss  = newArr3(double, nxc, nyc, nzc);
+  gaussRhs  = newArr3(double, nxc, nyc, nzc);
+  rhoeGauss = newArr3(double, nxn, nyn, nzn);
+  eqValue(0.0, phiGauss, nxc, nyc, nzc);
+  eqValue(0.0, gaussRhs, nxc, nyc, nzc);
+  eqValue(0.0, rhoeGauss, nxn, nyn, nzn);
 
   // External imposed fields
   Bx_ext = newArr3(double,nxn,nyn,nzn);
@@ -7225,6 +7231,14 @@ double*** EMfields3D::getDivE() {
   return divE;
 }
 
+double*** EMfields3D::getPhiGauss() {
+  return phiGauss;
+}
+
+double*** EMfields3D::getRhoeGauss() {
+  return rhoeGauss;
+}
+
 double*** EMfields3D::getDivB() {
   return divB;
 }
@@ -8044,6 +8058,9 @@ EMfields3D::~EMfields3D() {
   delArr3(rhoc, nxc, nyc);
   delArr4(Qrem, ns, nxc, nyc);
   delArr3(Phic, nxc, nyc);
+  delArr3(phiGauss, nxc, nyc);
+  delArr3(gaussRhs, nxc, nyc);
+  delArr3(rhoeGauss, nxn, nyn);
   // various stuff needs to be deallocated too
   delArr3(tempXC, nxc, nyc);
   delArr3(tempYC, nxc, nyc);
@@ -9479,6 +9496,98 @@ void EMfields3D::divergenceOfE(Grid* grid, VirtualTopology3D * vct, double ma) {
   communicateCenterBC(nxc, nyc, nzc, resdiv[is], 2, 2, 2, 2, 2, 2, vct);
 
 
+}
+
+/*! Gauss's law correction, Chen & Toth (2019) Sec. 2.3.2.
+ *  Solves  lap(phi) = div(E^{n+1}) - 4 pi rho~_c^{n+1}   (eq. 36)
+ *  with    rho~_c^{n+1} = gamma rho~_c^{n+3/2} + (1-gamma) rho_c^{n+1/2}   (eq. 38).
+ *  On entry: rhons/rhon hold the charge density of the particles after the push (rho~^{n+3/2}),
+ *  rhoc still holds rho_c^{n+1/2} from GatherMoments, Ex/Ey/Ez hold E^{n+1}.
+ *  On exit:  phiGauss (centers, ghosts filled) and rhoeGauss (sum of the electron species, nodes). */
+void EMfields3D::gaussGlobalPhi(Grid* grid, VirtualTopology3D * vct, Collective *col, const bool *isElectron) {
+  // electron charge density on the nodes, denominator of eq. (44)
+  eqValue(0.0, rhoeGauss, nxn, nyn, nzn);
+  for (int is = 0; is < ns; is++)
+    if (isElectron[is])
+      for (int i = 0; i < nxn; i++)
+        for (int j = 0; j < nyn; j++)
+          for (int k = 0; k < nzn; k++)
+            rhoeGauss[i][j][k] += rhons[is][i][j][k];
+
+  // source of eq. (36)
+  double mean, rms, maxabs;
+  gaussResidual(grid, col, mean, rms, maxabs);
+
+  // fully periodic box: the Laplacian is singular, the source must have zero mean
+  const bool periodic = col->getPERIODICX() && col->getPERIODICY() && col->getPERIODICZ();
+  if (periodic)
+    for (int i = 1; i < nxc - 1; i++)
+      for (int j = 1; j < nyc - 1; j++)
+        for (int k = 1; k < nzc - 1; k++)
+          gaussRhs[i][j][k] -= mean;
+
+  if (vct->getCartesian_rank() == 0)
+    printf("*** GAUSS CORRECTION *** before: rms(div E - 4 pi rho) = %e, max = %e, mean = %e\n", rms, maxabs, mean);
+
+  // solve lap(phi) = source with the same Laplacian as the Poisson correction
+  const int dim = (nxc - 2) * (nyc - 2) * (nzc - 2);
+  double *xkrylov = new double[dim];
+  double *bkrylov = new double[dim];
+  eqValue(0.0, xkrylov, dim);
+  phys2solver(bkrylov, gaussRhs, nxc, nyc, nzc);
+  GMRES(&Field::PoissonImage, xkrylov, dim, bkrylov, 20, col->getNiterGMRES(), col->getPOISStol(), grid, vct, col, this);
+  solver2phys(phiGauss, xkrylov, nxc, nyc, nzc);
+  communicateCenterBC(nxc, nyc, nzc, phiGauss, 2, 2, 2, 2, 2, 2, vct);
+  delete[]xkrylov;
+  delete[]bkrylov;
+}
+
+/*! Gauss's law residual on the centers, written into gaussRhs:
+ *  R = div(E^{n+1}) - 4 pi [ gamma rho~_c^{n+3/2} + (1-gamma) rho_c^{n+1/2} ]   (eqs. 36, 38)
+ *  Expects rhon = rho of the current particle positions, rhoc = rho_c^{n+1/2}, Ex/Ey/Ez = E^{n+1}. */
+void EMfields3D::gaussResidual(Grid* grid, Collective *col, double &mean, double &rms, double &maxabs) {
+  const double gam = col->getGaussGamma();
+  grid->interpN2C(gaussRhs, rhon);
+  grid->divN2C(tempC, Ex, Ey, Ez);
+  double sum = 0.0, sum2 = 0.0, mx = 0.0;
+  for (int i = 1; i < nxc - 1; i++)
+    for (int j = 1; j < nyc - 1; j++)
+      for (int k = 1; k < nzc - 1; k++) {
+        const double rho_np1 = gam * gaussRhs[i][j][k] + (1.0 - gam) * rhoc[i][j][k];
+        gaussRhs[i][j][k] = tempC[i][j][k] - FourPI * rho_np1;
+        sum  += gaussRhs[i][j][k];
+        sum2 += gaussRhs[i][j][k] * gaussRhs[i][j][k];
+        mx = max(mx, fabs(gaussRhs[i][j][k]));
+      }
+  double loc[3] = {sum, sum2, double((nxc - 2) * (nyc - 2) * (nzc - 2))};
+  double glob[3];
+  MPI_Allreduce(loc, glob, 3, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+  MPI_Allreduce(&mx, &maxabs, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+  mean = glob[0] / glob[2];
+  rms  = sqrt(glob[1] / glob[2]);
+}
+
+/*! Diagnostic: append cycle, rms, max, mean of the Gauss's law residual to GaussResidual.txt;
+ *  if writeMap, each process also writes x, y, z, R on its centers to GaussResidualMap_<rank>_<cycle>.txt */
+void EMfields3D::writeGaussResidual(Grid* grid, VirtualTopology3D * vct, Collective *col, int cycle, bool writeMap) {
+  double mean, rms, maxabs;
+  gaussResidual(grid, col, mean, rms, maxabs);
+  const string dir = col->getSaveDirName();
+  if (vct->getCartesian_rank() == 0) {
+    FILE *fd = fopen((dir + "/GaussResidual.txt").c_str(), "a");
+    fprintf(fd, "%d %.8e %.8e %.8e\n", cycle, rms, maxabs, mean);
+    fclose(fd);
+  }
+  if (writeMap) {
+    char name[256];
+    sprintf(name, "%s/GaussResidualMap_%03d_%06d.txt", dir.c_str(), vct->getCartesian_rank(), cycle);
+    FILE *fd = fopen(name, "w");
+    for (int i = 1; i < nxc - 1; i++)
+      for (int j = 1; j < nyc - 1; j++)
+        for (int k = 1; k < nzc - 1; k++)
+          fprintf(fd, "%.6e %.6e %.6e %.8e\n", grid->getXC(i, j, k), grid->getYC(i, j, k), grid->getZC(i, j, k), gaussRhs[i][j][k]);
+    fclose(fd);
+  }
 }
 
 // Compute the divergence of B

@@ -831,6 +831,12 @@ bool c_Solver::ParticlesMover(int cycle) {
     return (true);              // exit from the time loop
   }
 
+  // Gauss's law particle-position correction (Chen & Toth 2019, Sec. 2.3.2)
+  if (col->getGaussCorrection() == "global" && mem_avail >= 0)
+    mem_avail = GaussCorrectionGlobal(cycle);
+  if (col->getGaussDiagnostic() > 0)
+    GaussDiagnostic(cycle);
+
   // Update the values of the magnetic field in the nodes: n+1
   EMf->centers2nodesB(vct, grid, col);
 
@@ -958,6 +964,52 @@ void c_Solver::LagrangeUpdateCycleEnd(int cycle) {
     EMf->setDipoleLagrange(vct,grid,col);
   }
 
+}
+
+/** Gauss's law correction, Chen & Toth (2019) Sec. 2.3.2: deposit the charge of the pushed
+ *  particles, solve eq. (36) for phi, displace the electrons (species with qom < 0) by eq. (45).
+ *  Overwrites rhons/rhon; they are recomputed in GatherMoments and GatherMoments_extra. */
+int c_Solver::GaussCorrectionGlobal(int cycle) {
+  EMf->setZeroRho(0);
+  for (int i = 0; i < ns; i++)
+    part[i].computeCharge(EMf, grid, vct);
+  EMf->communicateGhostP2G_Rho(vct);
+  EMf->sumOverSpecies_Rho(vct);
+
+  bool *isElectron = new bool[ns];
+  for (int i = 0; i < ns; i++)
+    isElectron[i] = (col->getQOM(i) < 0.0);
+
+  EMf->gaussGlobalPhi(grid, vct, col, isElectron);
+
+  int avail = 0;
+  long long nclip = 0, nmoved = 0;
+  for (int i = 0; i < ns; i++) {
+    if (!isElectron[i]) continue;
+    long long nc = 0;
+    nmoved += part[i].getNOP();
+    if (part[i].correctPositionGauss(grid, vct, EMf, col, nc) < 0) avail = -1;
+    nclip += nc;
+  }
+  delete[]isElectron;
+
+  long long loc[2] = {nclip, nmoved}, glob[2];
+  MPI_Allreduce(loc, glob, 2, MPI_LONG_LONG, MPI_SUM, MPI_COMM_WORLD);
+  if (myrank == 0)
+    printf("*** GAUSS CORRECTION *** displacement limited for %lld of %lld electrons\n", glob[0], glob[1]);
+
+  return avail;
+}
+
+/** Diagnostic: Gauss's law residual with the final particle positions of this cycle.
+ *  Overwrites rhons/rhon; they are recomputed in GatherMoments and GatherMoments_extra. */
+void c_Solver::GaussDiagnostic(int cycle) {
+  EMf->setZeroRho(0);
+  for (int i = 0; i < ns; i++)
+    part[i].computeCharge(EMf, grid, vct);
+  EMf->communicateGhostP2G_Rho(vct);
+  EMf->sumOverSpecies_Rho(vct);
+  EMf->writeGaussResidual(grid, vct, col, cycle, cycle % col->getGaussDiagnostic() == 0);
 }
 
 void c_Solver::InjectBoundaryParticles(int cycle) {

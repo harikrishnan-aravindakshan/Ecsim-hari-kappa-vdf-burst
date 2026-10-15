@@ -292,6 +292,16 @@ class Collective
     double getPoissonMAdiv();
     double getPoissonMAres();
     bool getChargeConserving();
+    /*! Gauss's law particle-position correction (Chen & Toth 2019, Sec. 2.3.2): [ no | global ] */
+    string getGaussCorrection();
+    /*! partial-correction factor epsilon of eq. (45) */
+    double getGaussEpsilon();
+    /*! time-interpolation coefficient gamma of eq. (38) */
+    double getGaussGamma();
+    /*! maximum displacement per direction, in cell units (Sec. 2.3.4) */
+    double getGaussMaxShift();
+    /*! Gauss's law residual diagnostic: 0 = off, N > 0 = rms every cycle, maps every N cycles */
+    int getGaussDiagnostic();
     bool getSymmetricParticles();
     /*! get test ID file name */
     string getTestIDfile();
@@ -695,6 +705,10 @@ class Collective
     double LangdonCorrection;
     /*! Charge Conserving  flag */
     bool ChargeConserving;
+    /*! Gauss's law particle-position correction: [ no | global ] */
+    string GaussCorrection;
+    double GaussEpsilon, GaussGamma, GaussMaxShift;
+    int GaussDiagnostic;
     /*! Symmetric PArticles  flag */
         bool SymmetricParticles;
 

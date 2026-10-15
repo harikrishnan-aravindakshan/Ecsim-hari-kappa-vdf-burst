@@ -43,6 +43,8 @@ namespace ECsim {
     void GatherMoments_extra();
     void CalculateField(int cycle);
     bool ParticlesMover(int cycle);
+    int  GaussCorrectionGlobal(int cycle);
+    void GaussDiagnostic(int cycle);
     void WriteOutput(int cycle);
     void WriteConserved(int cycle);
     void WriteVirtual(int cycle);

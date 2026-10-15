@@ -4768,6 +4768,88 @@ double dzp = 0.0;
   return (0);                   // exit succcesfully (hopefully) 
 }
 
+/*! Gauss's law correction, Chen & Toth (2019) Sec. 2.3.2, eqs. (44)-(45) and (48).
+ *  dx_p = -epsilon grad(phi) / (4 pi gamma rho_e,g), each component limited to GaussMaxShift cells.
+ *  grad(phi) at the particle: difference of phi between the two cell centers that bracket the
+ *  particle, linearly interpolated in the transverse directions (Sec. 2.3.3, Fig. 2).
+ *  rho_e,g: electron charge density at the node closest to the particle.
+ *  The minus sign follows from charge conservation, drho = -div(rho_e dx_p); eq. (41) of the paper
+ *  is written with the opposite sign. */
+int Particles3D::correctPositionGauss(Grid * grid, VirtualTopology3D * vct, Field * EMf, Collective * col, long long &nclip) {
+  double ***phi  = EMf->getPhiGauss();
+  double ***rhoe = EMf->getRhoeGauss();
+  const double coef  = -col->getGaussEpsilon() / (4.0 * M_PI * col->getGaussGamma());
+  const double maxdx = col->getGaussMaxShift() * dx;
+  const double maxdy = col->getGaussMaxShift() * dy;
+  const double maxdz = col->getGaussMaxShift() * dz;
+  const double inv_dx = 1.0 / dx, inv_dy = 1.0 / dy, inv_dz = 1.0 / dz;
+  long long clipped = 0;
+
+#pragma omp parallel for reduction(+:clipped)
+  for (long long ip = 0; ip < nop; ip++) {
+    const double xp = x[ip];
+    const double yp = y[ip];
+    const double zp = z[ip];
+
+    // cell centers bracketing the particle: ic-1 and ic
+    const int ix = 2 + int (floor((xp - dx/2.0 - xstart) * inv_dx));
+    const int iy = 2 + int (floor((yp - dy/2.0 - ystart) * inv_dy));
+    const int iz = 2 + int (floor((zp - dz/2.0 - zstart) * inv_dz));
+
+    // linear weights between the two bracketing centers: w[1] for ic, w[0] for ic-1
+    const double wx1 = (xp - grid->getXC(ix-1, iy, iz)) * inv_dx, wx0 = 1.0 - wx1;
+    const double wy1 = (yp - grid->getYC(ix, iy-1, iz)) * inv_dy, wy0 = 1.0 - wy1;
+    const double wz1 = (zp - grid->getZC(ix, iy, iz-1)) * inv_dz, wz0 = 1.0 - wz1;
+
+    // d(phi)/dx: phi on the faces x = xc(ix) and x = xc(ix-1), interpolated in y and z
+    const double phiXP = wy0*wz0*phi[ix  ][iy-1][iz-1] + wy0*wz1*phi[ix  ][iy-1][iz] + wy1*wz0*phi[ix  ][iy][iz-1] + wy1*wz1*phi[ix  ][iy][iz];
+    const double phiXM = wy0*wz0*phi[ix-1][iy-1][iz-1] + wy0*wz1*phi[ix-1][iy-1][iz] + wy1*wz0*phi[ix-1][iy][iz-1] + wy1*wz1*phi[ix-1][iy][iz];
+    const double phiYP = wx0*wz0*phi[ix-1][iy  ][iz-1] + wx0*wz1*phi[ix-1][iy  ][iz] + wx1*wz0*phi[ix][iy  ][iz-1] + wx1*wz1*phi[ix][iy  ][iz];
+    const double phiYM = wx0*wz0*phi[ix-1][iy-1][iz-1] + wx0*wz1*phi[ix-1][iy-1][iz] + wx1*wz0*phi[ix][iy-1][iz-1] + wx1*wz1*phi[ix][iy-1][iz];
+    const double phiZP = wx0*wy0*phi[ix-1][iy-1][iz  ] + wx0*wy1*phi[ix-1][iy][iz  ] + wx1*wy0*phi[ix][iy-1][iz  ] + wx1*wy1*phi[ix][iy][iz  ];
+    const double phiZM = wx0*wy0*phi[ix-1][iy-1][iz-1] + wx0*wy1*phi[ix-1][iy][iz-1] + wx1*wy0*phi[ix][iy-1][iz-1] + wx1*wy1*phi[ix][iy][iz-1];
+
+    // electron charge density at the closest node
+    const int nx = 1 + int (floor((xp - xstart) * inv_dx + 0.5));
+    const int ny = 1 + int (floor((yp - ystart) * inv_dy + 0.5));
+    const int nz = 1 + int (floor((zp - zstart) * inv_dz + 0.5));
+    const double rho_e = rhoe[nx][ny][nz];
+    if (rho_e >= 0.0) continue;
+
+    double d[3] = {coef * (phiXP - phiXM) * inv_dx / rho_e,
+                   coef * (phiYP - phiYM) * inv_dy / rho_e,
+                   coef * (phiZP - phiZM) * inv_dz / rho_e};
+    const double dmax[3] = {maxdx, maxdy, maxdz};
+    bool clip = false;
+    for (int c = 0; c < 3; c++)
+      if (fabs(d[c]) > dmax[c]) {
+        d[c] = (d[c] > 0.0 ? dmax[c] : -dmax[c]);
+        clip = true;
+      }
+    if (clip) clipped++;
+
+    x[ip] = xp + d[0];
+    y[ip] = yp + d[1];
+    z[ip] = zp + d[2];
+  }
+  nclip = clipped;
+
+  fixPosition();
+
+  // communicate the particles that left the domain, as in updatePosition
+  const int avail = communicate(vct);
+  if (avail < 0)
+    return (-1);
+  MPI_Barrier(MPI_COMM_WORLD);
+  while (isMessagingDone(vct) > 0) {
+    const int avail = communicate(vct);
+    if (avail < 0)
+      return (-1);
+    MPI_Barrier(MPI_COMM_WORLD);
+  }
+  return (0);
+}
+
 int Particles3D::mover_PC_sub(Grid * grid, VirtualTopology3D * vct, Field * EMf) {
   if (vct->getCartesian_rank() == 0) {
     cout << "*** MOVER P-C species " << ns << " ***" << NiterMover << " ITERATIONS   ****" << endl;
