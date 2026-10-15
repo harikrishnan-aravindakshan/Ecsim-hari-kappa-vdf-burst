@@ -1190,11 +1190,20 @@ void Particles3D::MaxwellianDoubleGEM2(Grid * grid, Field * EMf, VirtualTopology
 
 }
 */
-void Particles3D::MaxwellianDoubleGEM(Grid * grid, Field * EMf, VirtualTopology3D * vct) {
- 
+/** sech^2(z) */
+static inline double sech2(double z) { const double s = 1.0 / cosh(z); return s * s; }
 
-  double coarsedy= grid->getDY();
-  double globaly;
+/** Mean drift direction of the double Harris populations at a point: (n_lower - n_upper) / (n_lower + n_upper).
+ *  Each sheet population drifts uniformly (Harris / Fu-Hau kappa equilibrium), +w0 in the lower sheet
+ *  (y = Ly/4) and -w0 in the upper sheet (y = 3Ly/4), so J_s = q_s n_s w0 has the sign of (curl B)_z for
+ *  B_x = B0x (-1 + tanh(yB/delta) - tanh(yT/delta)), B0x > 0, when w0 is given as the signed drift velocity
+ *  (electrons w0 > 0, ions w0 < 0). */
+static inline double HarrisDriftShape(double n_lower, double n_upper) {
+  const double n = n_lower + n_upper;
+  return (n > 0.0) ? (n_lower - n_upper) / n : 0.0;
+}
+
+void Particles3D::MaxwellianDoubleGEM(Grid * grid, Field * EMf, VirtualTopology3D * vct) {
   double shaperz;
     long long seed = (rank+1)*20 + ns;
     
@@ -1207,18 +1216,12 @@ void Particles3D::MaxwellianDoubleGEM(Grid * grid, Field * EMf, VirtualTopology3
           for (int jj = 0; jj < npcely; jj++)
             for (int kk = 0; kk < npcelz; kk++) {
           
-          globaly= grid->getYN(i,j,k)+ coarsedy;
-                // single Harris sheet centered at Ly/2 with half-width delta
-                //shaperz = -tanh((globaly - Ly/2)/delta);
-                //  for opposite-direction currents
-                
-                
-                //  for same-direction currents
-             shaperz = -tanh((globaly - Ly/4)/delta) - tanh((globaly - 3*Ly/4)/delta);
-          
               x[counter] = (ii + .5) * (dx / npcelx) + grid->getXN(i, j, k);
               y[counter] = (jj + .5) * (dy / npcely) + grid->getYN(i, j, k);
               z[counter] = (kk + .5) * (dz / npcelz) + grid->getZN(i, j, k);
+              // Harris drift: +w0 in the lower sheet, -w0 in the upper sheet, weighted by the
+              // two sheet densities (w0 is the signed drift velocity of this species)
+              shaperz = HarrisDriftShape(sech2((y[counter] - Ly/4)/delta), sech2((y[counter] - 3*Ly/4)/delta));
               // q = charge
               q[counter] = (qom / fabs(qom)) * (fabs(EMf->getRHOcs(i, j, k, ns)) / npcel) * (1.0 / grid->getInvVOLc(i,j,k));
               // u
@@ -1232,8 +1235,7 @@ void Particles3D::MaxwellianDoubleGEM(Grid * grid, Field * EMf, VirtualTopology3
               theta = 2.0 * M_PI * Drand48(seed);
 
 
-              //w[counter] = w0*shaperz + wth * prob * cos(theta);
-              w[counter]=(qom / fabs(qom)) *w0*shaperz + wth * prob * cos(theta);
+              w[counter] = w0 * shaperz + wth * prob * cos(theta);
               if (TrackParticleID) {
                 partID[counter]   = npTracked;
                 partRank[counter] = rank;
@@ -1340,10 +1342,10 @@ void Particles3D::MaxwellianDoubleGEM_QOMCutoff(Grid * grid, Field * EMf, Virtua
         }
         
         // Process cells with significant charge
-        globaly = grid->getYN(i,j,k) + coarsedy;
-        
-        // For opposite-direction currents
-        shaperz = -tanh((globaly - Ly/4)/delta) - tanh((globaly - 3*Ly/4)/delta);
+        globaly = grid->getYN(i,j,k) + 0.5 * coarsedy;   // cell centre
+
+        // Harris drift: +w0 in the lower sheet, -w0 in the upper sheet
+        shaperz = HarrisDriftShape(sech2((globaly - Ly/4)/delta), sech2((globaly - 3*Ly/4)/delta));
         
         // Create particles in this cell
         for (int ii = 0; ii < npcelx; ii++) {
@@ -1369,7 +1371,7 @@ void Particles3D::MaxwellianDoubleGEM_QOMCutoff(Grid * grid, Field * EMf, Virtua
               // w component
               prob = sqrt(-2.0 * log(1.0 - .999999 * Drand48(seed)));
               theta = 2.0 * M_PI * Drand48(seed);
-              w[counter] = (qom / fabs(qom)) * w0 * shaperz + wth * prob * cos(theta);
+              w[counter] = w0 * shaperz + wth * prob * cos(theta);
               
               // Track particle IDs if needed
               if (TrackParticleID) {
@@ -1468,9 +1470,8 @@ void Particles3D::KappaDoubleGEM(Grid3DCU * grid, EMfields3D * EMf, VirtualTopol
               double Z1 = (yCoord - 0.25 * Ly) / delta;
               double Z2 = (yCoord - 0.75 * Ly) / delta;
 
-              // Kappa analog of -(tanh(Z1)+tanh(Z2)): Y'(z) plays role of tanh(z)
-              double driftFactor = -(solver.getMagneticField(Z1)
-                                   + solver.getMagneticField(Z2)) / Bnorm;
+              // Kappa Harris (Fu & Hau 2005): uniform drift w0 in each sheet, +w0 lower, -w0 upper
+              double driftFactor = HarrisDriftShape(solver.getDensity(Z1, 1.0), solver.getDensity(Z2, 1.0));
 
               // Local thermal parameters (spatially varying for drift species)
               double apar_local, aperp_local;
@@ -1522,7 +1523,7 @@ void Particles3D::KappaDoubleGEM(Grid3DCU * grid, EMfields3D * EMf, VirtualTopol
 
               u[counter] = u0 + vpar;
               v[counter] = v0 + vperp * cos(theta);
-              w[counter] = (qom / fabs(qom)) * w0 * driftFactor + vperp * sin(theta);
+              w[counter] = w0 * driftFactor + vperp * sin(theta);
 
               if (TrackParticleID) {
                 partID[counter]   = npTracked;
@@ -1594,11 +1595,12 @@ void Particles3D::KappaDoubleGEM_QOMCutoff(Grid3DCU * grid, EMfields3D * EMf, Vi
           continue;
         }
 
-        // Drift computed once per cell
-        double yCell = grid->getYN(i,j,k) + grid->getDY();
+        // Drift computed once per cell, at the cell centre
+        double yCell = grid->getYN(i,j,k) + 0.5 * grid->getDY();
         double Z1 = (yCell - 0.25*Ly) / delta;
         double Z2 = (yCell - 0.75*Ly) / delta;
-        double driftFactor = -(solver.getMagneticField(Z1) + solver.getMagneticField(Z2)) / Bnorm;
+        // uniform drift w0 in each sheet, +w0 lower, -w0 upper
+        double driftFactor = HarrisDriftShape(solver.getDensity(Z1, 1.0), solver.getDensity(Z2, 1.0));
 
         // Compute local thermal parameter (once per cell)
         double apar_local, aperp_local;
@@ -1653,7 +1655,7 @@ void Particles3D::KappaDoubleGEM_QOMCutoff(Grid3DCU * grid, EMfields3D * EMf, Vi
 
               u[counter] = u0 + vpar;
               v[counter] = v0 + vperp * cos(theta);
-              w[counter] = charge_sign * w0 * driftFactor + vperp * sin(theta);
+              w[counter] = w0 * driftFactor + vperp * sin(theta);
 
               if (TrackParticleID) {
                 partID[counter] = npTracked;
