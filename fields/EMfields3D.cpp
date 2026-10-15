@@ -3405,6 +3405,7 @@ void EMfields3D::initDoublePeriodicHarrisDivFree(VirtualTopology3D * vct, Grid *
   // sheet density, so the drift J_s/rho_s given by the particle loader stays bounded (the Gaussian hump in y
   // of DoubleHarris gives drifts > c a few d_i outside the sheet, where rho_s ~ 0).
   // psi0 is set so that max|dB_y| equals the max|dB_y| of the DoubleHarris perturbation (same X-line field).
+  // Species currents: Harris drifts U_s = w0[s] (a velocity), not w0 * curl(B) as in CurrentFromAmpere.
   // perturbation localized in X
   const double pertX = 0.2;
   const double deltax = 8. * delta;
@@ -3513,19 +3514,49 @@ void EMfields3D::initDoublePeriodicHarrisDivFree(VirtualTopology3D * vct, Grid *
 
     for (int is = 0; is < ns; is++)
       grid->interpN2C(rhocs, is, rhons);
-    // currents are used to calculate in the Maxwell's solver
-     // The ion current is equal to 0 (all current is on electrons)
-    for (int is=0; is < ns; is++) {
-       for (int i=0; i < nxn; i++)
-       for (int j=0; j < nyn; j++)
-         for (int k=0; k < nzn; k++) {
-           Jxs[is][i][j][k] = 0.0; // ion species is species 1
-           Jys[is][i][j][k] = 0.0; // ion species is species 1
-           Jzs[is][i][j][k] = 0.0; // ion species is species 1
-         }
+
+    // Species currents of the Harris equilibrium (Daughton 2002, eqs. 2-3): each drifting species moves with
+    // the uniform drift U_s = w0[s] (read as a velocity, as the decks give it), +U_s in the lower sheet and
+    // -U_s in the upper one: J_s = q_s n_s U_s, so the loader drift J_s/rho_s is U_s everywhere.
+    // The perturbation current is not given to the particles (as in the GEM setup).
+    // Replaces CurrentFromAmpere, which reads w0 as a fraction of c curl(B)/4pi.
+    for (int is = 0; is < ns; is++) {
+      const double qsign = qom[is] / fabs(qom[is]);
+      for (int i = 0; i < nxn; i++)
+        for (int j = 0; j < nyn; j++)
+          for (int k = 0; k < nzn; k++) {
+            Jxs[is][i][j][k] = 0.0;
+            Jys[is][i][j][k] = 0.0;
+            Jzs[is][i][j][k] = 0.0;
+            if (DriftSpecies[is]) {
+              const double sechB = 1. / cosh((grid->getYN(i, j, k) - .25 * Ly) / delta);
+              const double sechT = 1. / cosh((grid->getYN(i, j, k) - .75 * Ly) / delta);
+              Jzs[is][i][j][k] = qsign * rhoINIT[is] / FourPI * w0[is] * (sechB * sechB - sechT * sechT);
+            }
+          }
     }
 
-     CurrentFromAmpere(vct, col, grid);
+    // consistency checks against the Harris equilibrium, printed only
+    if (vct->getCartesian_rank() == 0) {
+      double jsum = 0.0, psum = 0.0;
+      cout << "Harris species currents (Case = DoubleHarrisDivFree):" << endl;
+      for (int is = 0; is < ns; is++) {
+        if (!DriftSpecies[is]) continue;
+        const double Ts = uth[is] * uth[is] / fabs(qom[is]);                 // T_s = m_s uth_s^2, m_s = 1/|qom_s|
+        const double Uharris = 2.0 * Ts / (B0x * delta);                     // |U_s| = 2 c T_s / (|q_s| B0 delta)
+        jsum += qom[is] / fabs(qom[is]) * rhoINIT[is] * w0[is];
+        psum += rhoINIT[is] / FourPI * Ts;
+        cout << "  species " << is << ": w0 = " << w0[is] << ", Harris |U_s| = 2 T_s/(B0x delta) = " << Uharris;
+        if (fabs(fabs(w0[is]) - Uharris) > 0.01 * Uharris) cout << "   WARNING: |w0| differs by more than 1 %";
+        if (u0[is] != 0.0 || v0[is] != 0.0) cout << "   WARNING: u0, v0 are ignored by this case";
+        cout << endl;
+      }
+      // lower sheet centre: sum_s q_s n_s U_s against the Ampere current -c B0x/(4 pi delta)
+      cout << "  sum_s q_s n_s U_s / (Ampere current of the Harris sheet) = " << jsum / (-B0x / delta) << "  (should be 1)" << endl;
+      cout << "  n0 (Te + Ti) / (B0x^2 / 8 pi)                          = " << psum / (B0x * B0x / (2.0 * FourPI)) << "  (should be 1)" << endl;
+      if (pertX != 0.0)
+        cout << "  the perturbation current is not loaded on the particles" << endl;
+    }
   }
   else {
     init(vct, grid, col);            // use the fields from restart file
