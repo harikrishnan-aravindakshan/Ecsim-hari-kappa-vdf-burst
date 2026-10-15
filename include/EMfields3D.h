@@ -68,6 +68,8 @@ class EMfields3D                // :public Field
     void initHarrisNoVelShear(VirtualTopology3D * vct, Grid * grid, Collective *col);
     void initDoubleGEM(VirtualTopology3D * vct, Grid * grid, Collective *col);
     void initDoublePeriodicHarrisWithGaussianHumpPerturbation(VirtualTopology3D * vct, Grid * grid, Collective *col);
+    /*! as initDoublePeriodicHarrisWithGaussianHumpPerturbation, with a divergence-free perturbation (Case = DoubleHarrisDivFree) */
+    void initDoublePeriodicHarrisDivFree(VirtualTopology3D * vct, Grid * grid, Collective *col);
     void initDoublePeriodicHarrisWithoutPerturbation(VirtualTopology3D * vct, Grid * grid, Collective *col);
     void initDoublePeriodicHarrisKappaWithoutPerturbation(VirtualTopology3D * vct, Grid * grid, Collective *col);
     void initDoublePeriodicHarrisKappa(VirtualTopology3D * vct, Grid * grid, Collective *col);

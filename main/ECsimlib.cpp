@@ -221,6 +221,7 @@ int c_Solver::Init(int argc, char **argv) {
       else if (col->getCase()=="AnnularHarris") EMf->initAnnularHarris(vct, grid,col);
       else if (col->getCase()=="DoubleGEM")   EMf->initDoubleGEM(vct, grid,col);
       else if (col->getCase()=="DoubleHarris") EMf->initDoublePeriodicHarrisWithGaussianHumpPerturbation(vct,grid,col);
+      else if (col->getCase()=="DoubleHarrisDivFree") EMf->initDoublePeriodicHarrisDivFree(vct,grid,col);
       else if (col->getCase()=="DoubleHarrisWP") EMf->initDoublePeriodicHarrisWithoutPerturbation(vct,grid,col);
       else if (col->getCase()=="DoubleHarrisKappaWP") EMf->initDoublePeriodicHarrisKappaWithoutPerturbation(vct,grid,col);
       else if (col->getCase()=="DoubleHarrisKappaPertb") EMf->initDoublePeriodicHarrisKappa(vct,grid,col);
@@ -354,7 +355,7 @@ int c_Solver::Init(int argc, char **argv) {
         else if (col->getCase()=="KH_FLR_reflective")  part[i].initmaxwellianKHFLRreflective(col, grid, EMf, vct);
         else if (col->getCase()=="Shock1D_DoublePeriodic") part[i].Shock1D_DoublePeriodic(grid, EMf, vct, col);
         else if (col->getCase()=="Shock1D_DoublePiston") part[i].Shock1D_DoublePiston(grid, EMf, vct, col);
-        else if (col->getCase()=="ForceFree" || col->getCase()=="DoubleHarris")      {
+        else if (col->getCase()=="ForceFree" || col->getCase()=="DoubleHarris" || col->getCase()=="DoubleHarrisDivFree")      {
           if (col->getSymmetricParticles())
             part[i].MaxwellianFromFieldFileSymmetry(grid, EMf, vct);
           else

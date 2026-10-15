@@ -3394,6 +3394,170 @@ void EMfields3D::initDoublePeriodicHarrisWithGaussianHumpPerturbation(VirtualTop
         SetLambda_Harris(grid, col);
         SetLambdaC_Harris(grid, col);
 }
+
+void EMfields3D::initDoublePeriodicHarrisDivFree(VirtualTopology3D * vct, Grid * grid, Collective *col) {
+  // Same as initDoublePeriodicHarrisWithGaussianHumpPerturbation (Case = DoubleHarris), except that the
+  // X-point perturbation is the curl of a flux function A_z, taken with the code's own curlN2C:
+  // div(B) = 0 to round-off (the DoubleHarris perturbation has max|div B| ~ 0.017 B0x/d_i).
+  //   A_z = psi0 [ hB cos(kx xM) cos(ky yB) - hT cos(kx xS) cos(ky yT) ],  kx = 2 pi/Lx, ky = pi/Ly,
+  //   hB, hT = the same Gaussian humps, B_pert = curl(A_z z) = (dA_z/dy, -dA_z/dx, 0).
+  // psi0 is set so that max|B_pert| = pertX * B0x, the nominal amplitude of the DoubleHarris case.
+  // perturbation localized in X
+  const double pertX = 0.2;
+  const double deltax = 8. * delta;
+  const double deltay = 4. * delta;
+  double urms2;
+  if (restart1 == 0) {
+    // initialize
+    if (vct->getCartesian_rank() == 0) {
+      cout << "------------------------------------------" << endl;
+      cout << "Initialize double Harris with divergence-free perturbation" << endl;
+      cout << "------------------------------------------" << endl;
+      cout << "B0x                              = " << B0x << endl;
+      cout << "B0y                              = " << B0y << endl;
+      cout << "B0z                              = " << B0z << endl;
+      cout << "Delta (current sheet thickness) = " << delta << endl;
+      for (int i = 0; i < ns; i++) {
+        cout << "rho species " << i << " = " << rhoINIT[i];
+        if (DriftSpecies[i])
+          cout << " DRIFTING " << endl;
+        else
+          cout << " BACKGROUND " << endl;
+      }
+      cout << "-------------------------" << endl;
+    }
+    // densities (as in DoubleHarris), E = 0, flux function A_z of the perturbation on the nodes
+    for (int i = 0; i < nxn; i++)
+      for (int j = 0; j < nyn; j++)
+        for (int k = 0; k < nzn; k++) {
+          const double xM = grid->getXN(i, j, k) - .25 * Lx;
+          const double xS = grid->getXN(i, j, k) - .75 * Lx;
+          const double yB = grid->getYN(i, j, k) - .25 * Ly;
+          const double yT = grid->getYN(i, j, k) - .75 * Ly;
+          const double yBd = yB / delta;
+          const double yTd = yT / delta;
+          for (int is = 0; is < ns; is++) {
+            if (DriftSpecies[is]) {
+              const double sech_yBd = 1. / cosh(yBd);
+              const double sech_yTd = 1. / cosh(yTd);
+              rhons[is][i][j][k] = qom[is] / fabs(qom[is]) * rhoINIT[is] * sech_yBd * sech_yBd / FourPI;
+              rhons[is][i][j][k] += qom[is] / fabs(qom[is]) * rhoINIT[is] * sech_yTd * sech_yTd / FourPI;
+            }
+            else
+              rhons[is][i][j][k] = qom[is] / fabs(qom[is]) * rhoINIT[is] / FourPI;
+          }
+          Ex[i][j][k] = 0.0;
+          Ey[i][j][k] = 0.0;
+          Ez[i][j][k] = 0.0;
+
+          const double humpB = exp(-(xM / deltax) * (xM / deltax) - (yB / deltay) * (yB / deltay));
+          const double humpT = exp(-(xS / deltax) * (xS / deltax) - (yT / deltay) * (yT / deltay));
+          tempXN[i][j][k] = 0.0;
+          tempYN[i][j][k] = 0.0;
+          tempZN[i][j][k] = humpB * cos(2 * M_PI * xM / Lx) * cos(M_PI * yB / Ly)
+                          - humpT * cos(2 * M_PI * xS / Lx) * cos(M_PI * yT / Ly);
+
+          Bx_ext[i][j][k] = 0;
+          By_ext[i][j][k] = 0;
+          Bz_ext[i][j][k] = 0;
+        }
+    communicateNodeBC(nxn, nyn, nzn, tempZN, col->bcBz[0],col->bcBz[1],col->bcBz[2],col->bcBz[3],col->bcBz[4],col->bcBz[5], vct);
+
+    // perturbation on the centers: curl of (0, 0, A_z) with psi0 = 1, then normalise its peak to pertX * B0x
+    grid->curlN2C(tempXC, tempYC, tempZC, tempXN, tempYN, tempZN);
+    double peak = 0.0;
+    for (int i = 1; i < nxc - 1; i++)
+      for (int j = 1; j < nyc - 1; j++)
+        for (int k = 1; k < nzc - 1; k++)
+          peak = max(peak, sqrt(tempXC[i][j][k] * tempXC[i][j][k] + tempYC[i][j][k] * tempYC[i][j][k]));
+    double gpeak;
+    MPI_Allreduce(&peak, &gpeak, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    const double psi0 = (gpeak > 0.0) ? pertX * B0x / gpeak : 0.0;
+
+    // B on the centers = Harris + guide field + perturbation; Harris depends on y only, so its discrete div is 0
+    for (int i = 0; i < nxc; i++)
+      for (int j = 0; j < nyc; j++)
+        for (int k = 0; k < nzc; k++) {
+          const double yBd = (grid->getYC(i, j, k) - .25 * Ly) / delta;
+          const double yTd = (grid->getYC(i, j, k) - .75 * Ly) / delta;
+          Bxc[i][j][k] = B0x * (-1.0 + tanh(yBd) - tanh(yTd)) + psi0 * tempXC[i][j][k];
+          Byc[i][j][k] = B0y + psi0 * tempYC[i][j][k];
+          Bzc[i][j][k] = B0z;
+        }
+    communicateCenterBC(nxc, nyc, nzc, Bxc, col->bcBx[0],col->bcBx[1],col->bcBx[2],col->bcBx[3],col->bcBx[4],col->bcBx[5], vct);
+    communicateCenterBC(nxc, nyc, nzc, Byc, col->bcBy[0],col->bcBy[1],col->bcBy[2],col->bcBy[3],col->bcBy[4],col->bcBy[5], vct);
+    communicateCenterBC(nxc, nyc, nzc, Bzc, col->bcBz[0],col->bcBz[1],col->bcBz[2],col->bcBz[3],col->bcBz[4],col->bcBz[5], vct);
+
+    // B on the nodes from the centers (the reverse of DoubleHarris, where the nodes are set first)
+    grid->interpC2N(Bxn, Bxc);
+    grid->interpC2N(Byn, Byc);
+    grid->interpC2N(Bzn, Bzc);
+    communicateNodeBC(nxn, nyn, nzn, Bxn, col->bcBx[0],col->bcBx[1],col->bcBx[2],col->bcBx[3],col->bcBx[4],col->bcBx[5], vct);
+    communicateNodeBC(nxn, nyn, nzn, Byn, col->bcBy[0],col->bcBy[1],col->bcBy[2],col->bcBy[3],col->bcBy[4],col->bcBy[5], vct);
+    communicateNodeBC(nxn, nyn, nzn, Bzn, col->bcBz[0],col->bcBz[1],col->bcBz[2],col->bcBz[3],col->bcBz[4],col->bcBz[5], vct);
+
+    if (vct->getCartesian_rank() == 0)
+      cout << "Divergence-free perturbation: psi0 = " << psi0 << " (max|B_pert| = " << pertX * B0x << ")" << endl;
+
+    for (int is = 0; is < ns; is++)
+      grid->interpN2C(rhocs, is, rhons);
+    // currents are used to calculate in the Maxwell's solver
+     // The ion current is equal to 0 (all current is on electrons)
+    for (int is=0; is < ns; is++) {
+       for (int i=0; i < nxn; i++)
+       for (int j=0; j < nyn; j++)
+         for (int k=0; k < nzn; k++) {
+           Jxs[is][i][j][k] = 0.0; // ion species is species 1
+           Jys[is][i][j][k] = 0.0; // ion species is species 1
+           Jzs[is][i][j][k] = 0.0; // ion species is species 1
+         }
+    }
+
+     CurrentFromAmpere(vct, col, grid);
+  }
+  else {
+    init(vct, grid, col);            // use the fields from restart file
+  }
+    eq(Ex_rs, Ex, nxn, nyn, nzn);
+    eq(Ey_rs, Ey, nxn, nyn, nzn);
+    eq(Ez_rs, Ez, nxn, nyn, nzn);
+
+    eq(Bx_rs, Bxn, nxn, nyn, nzn);
+    eq(By_rs, Byn, nxn, nyn, nzn);
+    eq(Bz_rs, Bzn, nxn, nyn, nzn);
+
+    eq(Bxc_rs, Bxc, nxc, nyc, nzc);
+    eq(Byc_rs, Byc, nxc, nyc, nzc);
+    eq(Bzc_rs, Bzc, nxc, nyc, nzc);
+
+    eq(rhons_rs, rhons, nxn, nyn, nzn, ns);
+    eq(rhocs_rs, rhocs, nxc, nyc, nzc, ns);
+    eq(Jxs_rs, Jxs, nxn, nyn, nzn, ns);
+    eq(Jys_rs, Jys, nxn, nyn, nzn, ns);
+    eq(Jzs_rs, Jzs, nxn, nyn, nzn, ns);
+
+    eq(pXXsn_rs, Jxs, nxn, nyn, nzn, ns);
+    eq(pYYsn_rs, Jys, nxn, nyn, nzn, ns);
+    eq(pZZsn_rs, Jzs, nxn, nyn, nzn, ns);
+    divide_multiply(pXXsn_rs, Jxs,rhons, 1.0, nxn, nyn, nzn, ns);
+    divide_multiply(pYYsn_rs, Jys,rhons, 1.0, nxn, nyn, nzn, ns);
+    divide_multiply(pZZsn_rs, Jzs,rhons, 1.0, nxn, nyn, nzn, ns);
+  for (int is = 0; is < ns; is++) {
+    //grid->interpN2C(rhocs_rs, is, rhons_rs);
+    //scale(Jxs_rs, u0[is], is, nxn, nyn, nzn);
+    //scale(Jys_rs, v0[is], is, nxn, nyn, nzn);
+    //scale(Jzs_rs, w0[is], is, nxn, nyn, nzn);
+    urms2 = pow(uth[is],2.0);
+    addscale(urms2, pXXsn_rs, rhons,  is, nxn, nyn, nzn);
+    urms2 = pow(vth[is],2.0);
+    addscale(urms2, pYYsn_rs, rhons,  is, nxn, nyn, nzn);
+    urms2 = pow(wth[is],2.0);
+    addscale(urms2, pZZsn_rs, rhons,  is, nxn, nyn, nzn);
+  }
+
+        SetLambda_Harris(grid, col);
+        SetLambdaC_Harris(grid, col);
+}
 void EMfields3D::initDoublePeriodicHarrisWithoutPerturbation(VirtualTopology3D * vct, Grid * grid, Collective *col) {
   // Same as initDoublePeriodicHarrisWithGaussianHumpPerturbation but with pertX = 0.0
   const double pertX = 0.0;
