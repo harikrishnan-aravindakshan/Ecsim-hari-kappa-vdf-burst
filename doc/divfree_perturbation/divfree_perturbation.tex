@@ -1,0 +1,643 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\lstset{basicstyle=\ttfamily\footnotesize,columns=fullflexible,breaklines=true,
+        frame=single,framerule=0.3pt,rulecolor=\color{gray},
+        keywordstyle=\color{blue!60!black},commentstyle=\color{gray!70!black},language=C++}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}\allowbreak}
+\newcommand{\Bv}{\mathbf{B}}
+\newcommand{\Ev}{\mathbf{E}}
+\newcommand{\Jv}{\mathbf{J}}
+\newcommand{\divB}{\nabla\cdot\Bv}
+\newcommand{\Bx}{B_{0x}}
+\newcommand{\wci}{\Omega_{ci}}
+
+\title{A divergence-free X-point perturbation for the double Harris sheet in ECsim:\\
+construction, interaction with the particle loader, and effects}
+\author{Branch \code{feature/gauss-global-correction} of \code{Ecsim-hari-kappa-vdf-burst}\\ commits \code{58fbbae}, \code{fbca682}}
+\date{15 October 2026}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\begin{abstract}
+The X-point perturbation of \code{Case = DoubleHarris} is not solenoidal. With the bg3 deck of the
+2D guide-field scan it carries $\max|\divB| = 1.69\times10^{-2}\,\Bx/d_i$ at both X-lines, and ECsim keeps
+this value unchanged for the whole run because its discrete $\nabla\cdot$ and $\nabla\times$ operators
+commute. A new case, \code{Case = DoubleHarrisDivFree}, builds the perturbation as the discrete curl of a flux
+function and has $\divB$ at round-off ($\sim10^{-14}\,\Bx/d_i$ after 500 cycles). A first version of the
+new case (Gaussian flux function) put perturbation current where the sheet density is $\sim10^{-10}$; the
+particle loader then assigned sheet-ion drifts up to $140\,c$, and the total energy dropped by
+$4.5\times10^{-4}$ in the first step. The second version uses a $\mathrm{sech}^2(y/\delta)$ flux-function profile,
+keeps the loader drift below $1.1\times10^{-3}\,c$ and conserves energy to $10^{-13}$.
+In 500-cycle reduced-resolution bg3 runs ($t\wci \le 0.54$, before reconnection onset) the electron and ion energy
+changes of the old case and the $\mathrm{sech}^2$ case agree to within 1.1\,\%; the
+transfer of energy from ions to electrons in this window does not come from the perturbation or from $\divB$.
+The $\mathrm{sech}^2$ perturbation matches the old $\delta B_y$ and the old reconnected flux, but it is not the same
+perturbation: it has $|\delta B_x| \approx 0.3\,\Bx$ inside the sheet and reduces the sheet current at the
+X-line to about 25\,\% of the Harris value. Its effect on onset and on the reconnection phase has not been tested.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Summary}
+%======================================================================
+\begin{itemize}
+\item \textbf{Old perturbation.} $\delta\Bv$ of \code{initDoublePeriodicHarrisWithGaussianHumpPerturbation} has
+  a nonzero divergence for two reasons: the Gaussian hump multiplies $\Bv$ instead of a flux function,
+  and $\delta B_x$, $\delta B_y$ have equal amplitudes although $k_x = 4k_y$. The first reason dominates near the
+  X-point by a factor of about 160 (Sec.~\ref{sec:old}).
+\item \textbf{Measured and reproduced.} For the production bg3 deck ($800\times1600$ cells) the Python
+  reconstruction of the initial field gives $\max|\divB| = 1.6880\times10^{-2}$, rms $1.6105\times10^{-3}\,\Bx/d_i$,
+  the same values as printed on the user's cycle-500 plot ($1.688\times10^{-2}$, $1.610\times10^{-3}$).
+\item \textbf{Frozen in.} ECsim advances $\Bv$ on cell centres with \code{curlN2C} and measures $\divB$ with
+  \code{divC2N}. Because the two stencils commute, the discrete $\divB$ is constant in time. In the 500-cycle test
+  run with the old perturbation, $\max|\divB| = 1.661\times10^{-2}\,\Bx/d_i$ at every output from cycle 50 to 450.
+  In the user's production run the value is the same at cycles 500 and 350000.
+\item \textbf{New case.} \code{Case = DoubleHarrisDivFree}: $\delta\Bv = \text{\code{curlN2C}}(0,0,A_z)$ with
+  $A_z = \psi_0\, e^{-x_M^2/\Delta_x^2}\cos(k_x x_M)\,\mathrm{sech}^2(y_B/\delta) - (\text{top sheet})$. The amplitude
+  $\psi_0$ is set so that $\max|\delta B_y|$ equals that of the old case ($0.0422\,\Bx$). With this construction
+  $\divB$ is at round-off: $1.7\times10^{-14}\,\Bx/d_i$ after 500 cycles.
+\item \textbf{Loader.} The particle loader gives species $s$ the drift $w_s = J_{zs}/(\rho_s + 10^{-10})$, where
+  $J_{zs} = w_{0,s}\, c\,(\nabla\times\Bv)_z/4\pi$. The largest sheet-ion drift at $t=0$ is $2.8\,c$ (old case),
+  $140\,c$ (first, Gaussian version) and $1.1\times10^{-3}\,c$ ($\mathrm{sech}^2$ version) on the $200\times400$ grid.
+\item \textbf{Energy.} Step $0\to1$ jump of the total energy: $3.4\times10^{-15}$ (old), $-4.5\times10^{-4}$ (Gaussian),
+  $1.8\times10^{-15}$ ($\mathrm{sech}^2$). At $t\wci = 0.54$: $\Delta K_e/E_0 = +1.383, +1.378, +1.390\times10^{-4}$,
+  $\Delta K_i/E_0 = -1.550, -6.027, -1.534\times10^{-4}$. The energy exchange between ions and electrons
+  starts at $t = 0$, while both sheets are still intact at $t\wci = 0.49$.
+\item \textbf{Not the same perturbation.} The $\mathrm{sech}^2$ case has the same $\delta B_y(x)$ on the sheet and
+  the same flux between the X-line and $x_M = 15\,d_i$ ($0.185$ vs $0.19\,\Bx d_i$) as the old case. Its $\delta B_x$, however, is
+  $0.29$--$0.30\,\Bx$ (old: $0.005\,\Bx$), and its current at the X-line is $0.72$--$0.75$ of the Harris peak
+  current, with the opposite sign. The old case carried essentially a pure $\delta B_y$.
+  The two runs can therefore differ in onset time and in the early reconnection phase. Neither has been checked.
+\item \textbf{Old runs.} Every \code{Case = DoubleHarris} run carries $\divB \approx 1.7\times10^{-2}\,\Bx/d_i$ in four
+  lobes around each X-line for its whole duration. This error is 0.85\,\% of the Harris current-sheet gradient
+  $\Bx/\delta$, but it is of the same order as the perturbation's own gradient $\max|\delta B_y|/\Delta_y \approx 0.021\,\Bx/d_i$.
+\end{itemize}
+
+%======================================================================
+\section{The DoubleHarris perturbation and why it is not solenoidal}\label{sec:old}
+%======================================================================
+\subsection{Definition in the code}
+In \code{EMfields3D::initDoublePeriodicHarrisWithGaussianHumpPerturbation} (\code{fields/EMfields3D.cpp},
+selected by \code{Case = DoubleHarris} in \code{main/ECsimlib.cpp}) the magnetic field is set analytically on the
+nodes:
+\begin{align}
+B_x &= \Bx\left[-1 + \tanh\frac{y_B}{\delta} - \tanh\frac{y_T}{\delta}\right] + \delta B_x, \qquad B_y = \delta B_y, \qquad B_z = B_{0z},\\
+\delta B_x &= -a\,h_B \cos(k_x x_M)\sin(k_y y_B) + a\,h_T\cos(k_x x_S)\sin(k_y y_T),\\
+\delta B_y &= +a\,h_B \sin(k_x x_M)\cos(k_y y_B) - a\,h_T\sin(k_x x_S)\cos(k_y y_T),
+\end{align}
+with $x_M = x - L_x/4$, $x_S = x - 3L_x/4$, $y_B = y - L_y/4$, $y_T = y - 3L_y/4$, $k_x = 2\pi/L_x$, $k_y = \pi/L_y$,
+$a = 0.2\,\Bx$ (\code{pertX = 0.2}) and the Gaussian humps
+\begin{equation}
+h_B = \exp\!\left(-\frac{x_M^2}{\Delta_x^2} - \frac{y_B^2}{\Delta_y^2}\right),\qquad \Delta_x = 8\delta,\quad \Delta_y = 4\delta,
+\end{equation}
+and $h_T$ the same about $(3L_x/4, 3L_y/4)$. The centre field is then \code{interpN2C} of the node field.
+
+\subsection{Divergence}
+Writing $C_x=\cos(k_x x_M)$, $S_x=\sin(k_x x_M)$, $C_y=\cos(k_y y_B)$, $S_y=\sin(k_y y_B)$, the lower-sheet
+term gives
+\begin{equation}
+\nabla\cdot\delta\Bv = a\left[(k_x - k_y)\,h_B\,S_x S_y \;-\; C_x S_y\,\partial_x h_B \;+\; S_x C_y\,\partial_y h_B\right].
+\label{eq:divold}
+\end{equation}
+There are two independent errors:
+\begin{enumerate}
+\item \emph{Amplitude ratio.} A field of the GEM form $\psi\cos(k_xx)\cos(k_yy)$ has
+  $\delta B_x = -\psi k_y C_xS_y$ and $\delta B_y = \psi k_x S_x C_y$, i.e.\ $|\delta B_y|/|\delta B_x| = k_x/k_y = 2L_y/L_x = 4$
+  for this box. The code uses the same amplitude $a$ for both. This error gives the first term of
+  Eq.~\eqref{eq:divold}.
+\item \emph{Hump on $\Bv$.} The Gaussian multiplies the field components, not a flux function. This gives the
+  two derivative terms.
+\end{enumerate}
+Near the X-point ($x_M, y_B \to 0$) all three terms are proportional to $x_M y_B$:
+\begin{equation}
+\nabla\cdot\delta\Bv \simeq a\,x_M y_B\left[k_xk_y(k_x-k_y) + \frac{2k_y}{\Delta_x^2} - \frac{2k_x}{\Delta_y^2}\right]
+= a\,x_M y_B\,\big[3.7\times10^{-4} + 3.9\times10^{-3} - 6.28\times10^{-2}\big]\,d_i^{-3}
+\end{equation}
+for $L_x = 50$, $L_y = 100$, $\delta = 0.5\,d_i$. The $y$-derivative of the hump acting on $\delta B_y$ dominates.
+In physical terms, $\delta B_y$ is confined to $|y_B|\lesssim\Delta_y = 2\,d_i$, and no $\delta B_x$ closes it.
+The product $x_My_B$ gives the four-lobe pattern. Maximising $x_My_B\,h_B$ puts the lobes at
+$|x_M| = \Delta_x/\sqrt2 = 2.8\,d_i$, $|y_B| = \Delta_y/\sqrt2 = 1.4\,d_i$, with the leading-order peak
+$a\cdot5.85\times10^{-2}\cdot\Delta_x\Delta_y/(2e) = 1.72\times10^{-2}\,\Bx/d_i$. This is close to the full value below.
+
+\subsection{Comparison with the production plot}
+Figure~\ref{fig:user} is the user's plot of the stored \code{divB} of the bg3 production run
+(\code{DH6-maxwell_Bg3.inp}: $L_x\times L_y = 50\times100\,d_i$, $800\times1600$ cells, $\delta = 0.5\,d_i$,
+$\Bx = 0.010825$, $B_{0z}/\Bx = 3$). Figure~\ref{fig:analytic} rebuilds the same quantity in Python
+(\code{scripts/ecsim_init.py}, \code{scripts/fig_divB_old_analytic.py}). The script sets the node field from the formulas
+above, applies \code{interpN2C} and then \code{divC2N}, reduced to 2D. It gives:
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+ & $\max|\divB|$ & rms \\
+ & [$\Bx/d_i$] & [$\Bx/d_i$] \\
+\midrule
+User's plot, cycle 500 (printed with 4 digits) & $1.688\times10^{-2}$ & $1.610\times10^{-3}$ \\
+\code{divC2N}, output layout $(n_y+1)(n_x+1)$ & $1.68804\times10^{-2}$ & $1.61048\times10^{-3}$ \\
+\code{divC2N}, periodic nodes only & $1.68804\times10^{-2}$ & $1.61199\times10^{-3}$ \\
+Continuous Eq.~\eqref{eq:divold} on the nodes & $1.68953\times10^{-2}$ & $1.61155\times10^{-3}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+The discrete reconstruction matches the printed values to all four digits. The values in the brief for this report
+($1.6884\times10^{-2}$, $1.6107\times10^{-3}$) differ in the fourth digit. In particular, $1.6107\times10^{-3}$ would
+print as $1.611\times10^{-3}$, not $1.610\times10^{-3}$. I take the recomputed numbers. The continuous formula
+lies $0.09\,\%$ above the discrete value. For the $200\times400$ test grid the reconstruction gives $1.661\times10^{-2}$,
+which is also the value stored by the test run (Sec.~\ref{sec:frozen}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.42\textwidth]{figures/user_bg3_divB_cycle500.png}
+\caption{User's plot of the stored $\divB$ (cycle 500) of the bg3 production run, $L_x\times L_y = 50\times100\,d_i$,
+$B_g/B_0 = 3$, $\delta = 0.5\,d_i$, $800\times1600$ cells. Copied from
+\code{PiD-Study/.../Adhikari-paper/divB_plots/bg3/divB_plots/}\\\code{DoubleHarris-Fields_000500.divB.png}.}
+\label{fig:user}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/divB_old_analytic.png}
+\caption{$\divB$ of the \code{DoubleHarris} initial field rebuilt from the production deck. Left: discrete
+\code{divC2N}, full box. Middle: zoom on the lower X-line. Right: continuous divergence, Eq.~\eqref{eq:divold}.
+Crosses mark the perturbation centres $(L_x/4, L_y/4)$ and $(3L_x/4, 3L_y/4)$.}
+\label{fig:analytic}
+\end{figure}
+
+%======================================================================
+\section{Why ECsim keeps the initial divergence}\label{sec:frozen}
+%======================================================================
+\subsection{Stencil argument}
+$\Bv$ lives on cell centres. In \code{EMfields3D::calculateB} it is advanced as
+\begin{equation}
+\Bv_c^{n+1} = \Bv_c^{n} - c\,\Delta t\;\text{\code{curlN2C}}(\Ev_\theta),
+\end{equation}
+and the output \code{divB} is \code{divC2N}$(\Bv_c)$ (\code{EMfields3D::divergenceOfB}). On a uniform Cartesian grid both
+stencils (\code{grids/Grid3DCU.cpp}) are products of one-sided differences and two-point averages. For node
+$\to$ centre, $D_x f = (f_{i+1}-f_i)/\Delta x$ and $M_x f = (f_{i+1}+f_i)/2$, and similarly in $y$, $z$. For centre $\to$ node the
+backward versions $D'_x$, $M'_x$ apply. In 2D ($\partial_z = 0$),
+\begin{equation}
+\begin{split}
+\text{\code{curlN2C}}(\Ev) &= \big(M_x D_y E_z,\; -M_y D_x E_z,\; M_y D_x E_y - M_x D_y E_x\big),\\
+\text{\code{divC2N}}(\Bv) &= M'_y D'_x B_x + M'_x D'_y B_y,
+\end{split}
+\end{equation}
+so that
+\begin{equation}
+\text{\code{divC2N}}\big(\text{\code{curlN2C}}(\Ev)\big) = \big(M'_yD'_xM_xD_y - M'_xD'_yM_yD_x\big)E_z = 0,
+\end{equation}
+because all of these shift operators commute on a periodic grid. In 3D the same holds with the four-point
+transverse averages. Hence $\text{\code{divC2N}}(\Bv^{n+1}) = \text{\code{divC2N}}(\Bv^{n})$ to round-off, whatever $\Ev$
+is. ECsim has no divergence cleaning of $\Bv$. The Poisson and Gauss corrections act on $\Ev$ or on particle positions, and
+the smoothing acts on $\Ev$, so none of them can change $\divB$. Whatever divergence the initial centre
+field has stays in the run.
+
+\subsection{Checks}
+\begin{itemize}
+\item \code{scripts/check_stencils.py}: for a random node field $\Ev$ on a $128\times256$ periodic grid,
+  $\max|\text{\code{divC2N}}\,\text{\code{curlN2C}}\,\Ev| = 8.9\times10^{-15}$ with $\max|\text{\code{curlN2C}}\,\Ev| = 17.7$, a relative value of
+  $5\times10^{-16}$.
+\item The 500-cycle test run with the old perturbation ($200\times400$ cells, Sec.~\ref{sec:runs}) stores
+  $\max|\divB| = 1.661\times10^{-2}$, rms $1.596\times10^{-3}\,\Bx/d_i$ at every output from cycle 50 to 450
+  (Fig.~\ref{fig:divBruns}). The cycle-0 output holds the zero-initialised array, because \code{divB} is computed only inside the
+  cycle loop, so cycle 0 cannot be used.
+\item The user's production bg3 run has the same $\max|\divB|$ and rms at cycle 500 and at cycle 350000
+  (from the brief; the production field files are not on the local disk). The user's time series
+  \code{divB_plots/bg3/maxdivB_vs_time.png} is flat over $0 \le t\wci \lesssim 38$, across two restarts.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/divB_runs.png}
+\caption{Stored $\divB$ of the three 500-cycle test runs ($L_x\times L_y = 50\times100\,d_i$, $B_g/B_0 = 3$,
+$\delta = 0.5\,d_i$, $200\times400$ cells). Maps at cycle 450 ($t\wci = 0.49$), each with its own colour scale,
+and max and rms against time from cycle 50 on. The old case is constant at $1.661\times10^{-2}$. Both divergence-free
+versions grow from $5.8\times10^{-15}$ to $1.7$--$1.8\times10^{-14}$ by round-off accumulation.}
+\label{fig:divBruns}
+\end{figure}
+
+%======================================================================
+\section{The divergence-free construction}\label{sec:new}
+%======================================================================
+\subsection{Formula}
+\code{EMfields3D::initDoublePeriodicHarrisDivFree} (\code{Case = DoubleHarrisDivFree}, dispatched in
+\code{main/ECsimlib.cpp} next to \code{DoubleHarris}) keeps the Harris field, the guide field, the densities, the
+current initialisation (\code{CurrentFromAmpere}) and the particle loader of \code{DoubleHarris}. Only the
+perturbation is replaced:
+\begin{enumerate}
+\item Flux function on the nodes (commit \code{fbca682}):
+  \begin{equation}
+  A_z = \psi_0\left[e^{-x_M^2/\Delta_x^2}\cos(k_x x_M)\,\mathrm{sech}^2\frac{y_B}{\delta}
+        - e^{-x_S^2/\Delta_x^2}\cos(k_x x_S)\,\mathrm{sech}^2\frac{y_T}{\delta}\right].
+  \end{equation}
+\item Perturbation on the centres with the code's own operator: $\delta\Bv_c = \text{\code{curlN2C}}(0,0,A_z)$,
+  i.e.\ $\delta B_x = \partial_yA_z$, $\delta B_y = -\partial_xA_z$ in discrete form.
+\item $\Bv_c = $ Harris (evaluated analytically on the centres) $+\,B_{0z}\hat z + \delta\Bv_c$. The Harris part depends on
+  $y$ only, so its discrete divergence vanishes identically. Then
+  $\text{\code{divC2N}}(\Bv_c) = \text{\code{divC2N}}\,\text{\code{curlN2C}}(A_z\hat z) = 0$ to round-off (Sec.~\ref{sec:frozen}).
+\item Node field from the centres, $\Bv_n = $ \code{interpC2N}$(\Bv_c)$. This is the reverse of \code{DoubleHarris}, where the
+  nodes are set first.
+\item Normalisation: $A_z$ is first built with $\psi_0 = 1$, then
+  $\psi_0 = \max|\delta B_y^{\rm DoubleHarris}| / \max|\text{\code{curlN2C}}(A_z)_y|$. Both maxima are global
+  (\code{MPI_Allreduce}). The first is taken over the nodes of the old analytic $\delta B_y$, the second over the interior centres.
+\end{enumerate}
+For the bg3 deck the target is $\max|\delta B_y| = 4.5715\times10^{-4} = 0.0422\,\Bx$ (from the run log). The
+resulting $\psi_0$ depends slightly on the grid: $2.2438\times10^{-3} = 0.207\,\Bx d_i$ on $200\times400$ cells (run log:
+\code{psi0 = 0.00224379}) and $2.0179\times10^{-3} = 0.186\,\Bx d_i$ on $800\times1600$ cells (Python reconstruction).
+The reason is that with $\delta = 2\Delta y$ on the coarse grid the discrete $\partial_x A_z$ peak differs from the continuous one.
+
+\subsection{Code excerpt}
+Flux function and normalisation as committed in \code{fbca682} (the old-$\delta B_y$ loop lines are abbreviated):
+\begin{lstlisting}
+// dB_y of the DoubleHarris perturbation, only to set the amplitude
+const double dByOld = (B0x * pertX) * (humpB * sin(2 * M_PI * xM / Lx) * cos(M_PI * yB / Ly)
+                                     - humpT * sin(2 * M_PI * xS / Lx) * cos(M_PI * yT / Ly));
+dByOldMax = max(dByOldMax, fabs(dByOld));
+
+const double sechB = 1. / cosh(yBd);
+const double sechT = 1. / cosh(yTd);
+tempXN[i][j][k] = 0.0;
+tempYN[i][j][k] = 0.0;
+tempZN[i][j][k] = exp(-(xM / deltax) * (xM / deltax)) * cos(2 * M_PI * xM / Lx) * sechB * sechB
+                - exp(-(xS / deltax) * (xS / deltax)) * cos(2 * M_PI * xS / Lx) * sechT * sechT;
+...
+grid->curlN2C(tempXC, tempYC, tempZC, tempXN, tempYN, tempZN);
+...  // peak = max |tempYC| over interior centres, MPI_Allreduce -> gpeak; dByOldMax -> target
+const double psi0 = (gpeak > 0.0) ? target / gpeak : 0.0;
+...
+Bxc[i][j][k] = B0x * (-1.0 + tanh(yBd) - tanh(yTd)) + psi0 * tempXC[i][j][k];
+Byc[i][j][k] = B0y + psi0 * tempYC[i][j][k];
+Bzc[i][j][k] = B0z;
+...
+grid->interpC2N(Bxn, Bxc);   // nodes from centres
+\end{lstlisting}
+
+\subsection{Two versions}
+\begin{itemize}
+\item \code{58fbbae} (first version): $A_z = \psi_0[h_B\cos(k_xx_M)\cos(k_yy_B) - (\text{top})]$, i.e.\ the old hump and cosines
+  moved onto the flux function, with $\psi_0$ normalised to $\max|\delta\Bv| = \text{\code{pertX}}\,\Bx = 0.2\,\Bx$. This gives
+  $\max|\delta B_y| = 0.106\,\Bx$, 2.5 times the old value, and $\max|\delta B_x| = 0.200\,\Bx$.
+\item \code{fbca682} (second version): the $\mathrm{sech}^2(y/\delta)$ profile above, normalised to the old
+  $\max|\delta B_y|$. The motivation is the particle loader (Sec.~\ref{sec:loader}).
+\end{itemize}
+
+\subsection{Verification}
+\begin{itemize}
+\item The Python reconstruction (\code{scripts/ecsim_init.py}) reproduces the cycle-0 node field of all three test runs to
+  $\le 4.8\times10^{-16}\,\Bx$ (printed by \code{fig_perturbation_profiles.py}), and $\psi_0$ to all printed digits. All
+  derived quantities below (perturbation current, loader drift) are therefore computed on the actual initial field.
+\item Cycle-0 test on $100\times200$ cells (\code{tests/divfree_init}, ASCII output with 7 significant digits).
+  \code{check_divB.py} applies a node-based stencil to the node field and gives $1.636\times10^{-2}$ (old) and
+  $1.455\times10^{-6}\,\Bx/d_i$ (new). The latter is the print-precision limit. In full precision, \code{divC2N} of the centre field gives
+  $1.59\times10^{-2}$ (old), $2.9\times10^{-16}$ (Gaussian version) and $2.4\times10^{-16}\,\Bx/d_i$ ($\mathrm{sech}^2$ version)
+  (\code{scripts/check_stencils.py}). The brief quotes $1.3\times10^{-16}$; I did not reproduce that exact number, but
+  it is the same round-off level. Note that \code{out_divfree} in that folder is from the first (Gaussian) version
+  (log: \code{psi0 = 0.00521015 (max|B_pert| = 0.00216506)}).
+\item 500-cycle runs: $\max|\divB| = 1.8\times10^{-14}$ (Gaussian) and $1.7\times10^{-14}\,\Bx/d_i$ ($\mathrm{sech}^2$) at cycle 450
+  (Fig.~\ref{fig:divBruns}).
+\end{itemize}
+
+%======================================================================
+\section{Interaction with the particle loader}\label{sec:loader}
+%======================================================================
+\subsection{How the loader sets the drift}
+For \code{Case = DoubleHarris} and \code{DoubleHarrisDivFree} the particles are loaded by
+\code{MaxwellianFromFieldFileSymmetry} (log: ``PARTICLES INITIALIZED FROM FIELDS WITH SYMMETRIC MAXWELLIAN
+DISTRIBUTION''; \code{PartInit = DoubleGEM} in the deck is not used for these cases). The current per species is set by
+\code{EMfields3D::CurrentFromAmpere}:
+\begin{equation}
+J_{zs} = w_{0,s}\,\frac{c}{4\pi}\,\big(\text{\code{curlC2N}}\,\Bv_c\big)_z ,
+\end{equation}
+on the nodes. The mean velocity given to each particle is interpolated from
+(\code{EMfields3D::getUzs_rs(grid,x,y,z,is)})
+\begin{equation}
+w_s = \frac{J_{zs}}{\rho_s + 10^{-10}\,\mathrm{sgn}(q_s)} ,
+\end{equation}
+and a particle is created only where the interpolated $|\rho_s| > 10^{-20}$. The sheet density of species 0 and 1 is
+$\rho_s = \pm\,\mathrm{sech}^2(y_B/\delta)/4\pi + (\text{top sheet})$. The background species 2 and 3 have $w_0 = 0$ and carry
+no drift. Two consequences follow:
+\begin{itemize}
+\item Wherever the perturbation current falls off more slowly in $y$ than $\mathrm{sech}^2(y/\delta)$, the drift grows
+  without bound away from the sheet. It is capped only by the $10^{-10}$ regulariser, which takes over where
+  $4\pi\rho_1 < 4\pi\times10^{-10}$, i.e.\ at $|y_B| \gtrsim 5.5\,d_i$. Particles are still created out to
+  $|y_B|\approx 11\,d_i$.
+\item The drifts are not relativistic-limited. ECsim's non-relativistic mover moves such particles by
+  $w\,\Delta t$ per step.
+\end{itemize}
+
+\subsection{Results}
+Figure~\ref{fig:profiles} shows profiles through the lower X-line for the three initial fields on the
+$200\times400$ grid. Table~\ref{tab:drift} gives the maximum loader drift over all nodes where particles are loaded.
+
+\begin{table}[H]
+\centering
+\caption{Maximum loader drift $|w_s|$ in units of $c$ over nodes with $|\rho_s|>10^{-20}$
+(\code{fig_perturbation_profiles.py}). ``Code'' uses the code's formula with the $10^{-10}$ regulariser.
+``No reg.'' is $|J_{zs}/\rho_s|$ without it, for comparison only.}
+\label{tab:drift}
+\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llcccc}
+\toprule
+ & & \multicolumn{2}{c}{$200\times400$ (test runs)} & \multicolumn{2}{c}{$800\times1600$ (production)}\\
+ & species & code & no reg. & code & no reg. \\
+\midrule
+DoubleHarris & sheet ions (1) & 2.80 & 91 & 2.76 & 80 \\
+             & sheet electrons (0) & 0.56 & 18 & 0.55 & 16 \\
+DivFree, Gaussian (58fbbae) & sheet ions (1) & 140 & $3.5\times10^3$ & 140 & $3.2\times10^3$\\
+             & sheet electrons (0) & 28 & 695 & 28 & 644 \\
+DivFree, $\mathrm{sech}^2$ (fbca682) & sheet ions (1) & $1.10\times10^{-3}$ & $2.0\times10^{-3}$ & $9.7\times10^{-4}$ & $8.0\times10^{-3}$\\
+             & sheet electrons (0) & $2.2\times10^{-4}$ & $4.0\times10^{-4}$ & $1.9\times10^{-4}$ & $1.6\times10^{-3}$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+\item \textbf{Old case.} Even the old perturbation produces superluminal sheet-ion drifts ($2.8\,c$) at
+  $|y_B|\approx5.4\,d_i$, where $4\pi\rho_1\sim10^{-9}$. These particles carry a tiny weight, and the total energy is conserved
+  (Sec.~\ref{sec:runs}), but they are unphysical. The brief quotes $2.7\,c$ measured on the run grid; I get $2.80\,c$ with the code
+  formula on the same grid.
+\item \textbf{Gaussian version.} The Gaussian $A_z$ has width $\Delta_y = 2\,d_i = 4\delta$ in $y$. Its current
+  $-\nabla^2A_z$ therefore extends well outside the sheet, and the drift reaches $140\,c$. The brief's
+  $137\,c$ differs by 2\,\%; I take $140\,c$ from the code formula. The sheet ions start with a kinetic energy 4.1\,\% above the
+  other two runs ($K_i(0) = 3.6413\times10^{-3}$ vs $3.4963\times10^{-3}$). The total energy then drops by
+  $4.49\times10^{-4}E_0$ in the first step, entirely in the sheet ions (Fig.~\ref{fig:energy}). Particle numbers are unchanged
+  and no kinetic energy is reported as removed (\code{ConservedQuantities.txt} columns 10, 12, 15, 18, 21). The mechanism of
+  the loss was not identified. A drift of $140\,c$ moves a particle $14\,d_i$ per step; whether this is what breaks
+  the energy balance was not checked.
+\item \textbf{$\mathrm{sech}^2$ version.} $A_z\propto\mathrm{sech}^2(y/\delta)$ gives
+  $-\nabla^2A_z \propto \mathrm{sech}^2(y/\delta)\,[\,\dots + (4 - 6\,\mathrm{sech}^2(y/\delta))/\delta^2]$. The perturbation
+  current then falls off exactly like $\rho_s$, and $J_{zs}/\rho_s$ is bounded
+  (Fig.~\ref{fig:profiles}, lower left: the green curve lies on the density). The maximum drift is $1.1\times10^{-3}\,c$, about three times the
+  Harris drift $|w_{0,1}|\,\Bx/\delta = 3.9\times10^{-4}\,c$ that the loader assigns.
+\item \textbf{The ``no reg.'' column.} The brief quotes a prototype with ``83\,$c$ on a fine grid'' for the old case,
+  against $2.7\,c$ on the run grid, and attributes the difference to the grid. The table shows instead that the
+  maximum with the code formula is grid-independent ($2.80 \to 2.76\,c$). Values of 80--90\,$c$ appear only when the
+  $10^{-10}$ regulariser is dropped. Those values also contain round-off: the Harris part alone gives $|J/\rho|$ up to
+  $6.8\,c$ at $\rho\sim10^{-16}$ on the $800\times1600$ grid, from differences of saturated $\tanh$ values. The same
+  round-off explains why the $\mathrm{sech}^2$ ``no reg.'' value grows with resolution. Only the ``code'' columns describe
+  what the loader does.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/perturbation_profiles.png}
+\caption{Initial perturbation of the lower sheet for the three cases ($L_x\times L_y = 50\times100\,d_i$,
+$B_g/B_0 = 3$, $\delta = 0.5\,d_i$, $200\times400$ cells). Top: $\delta B_x$ across the sheet at the X-line;
+$\delta B_y$ along the sheet centre (the old and $\mathrm{sech}^2$ curves overlap); perturbation current
+$(\nabla\times\delta\Bv)_z$ at the X-line in units of $\Bx/\delta$ (the Harris current is $-\Bx/\delta$ at the sheet centre).
+Bottom: the same current on a log scale with the sheet density $4\pi\rho_1$ and the regulariser level; sheet-ion
+loader drift at the X-line and its maximum over $x$.}
+\label{fig:profiles}
+\end{figure}
+
+\subsection{What the $\mathrm{sech}^2$ choice changes}\label{sec:samepert}
+Matching $\max|\delta B_y|$ does not make the two perturbations equivalent. Numbers from the Python reconstruction
+(lower sheet, X-line at $x_M = 0$):
+\begin{center}
+\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccc}
+\toprule
+ & $\max|\delta B_x|$ & $\max|\delta B_y|$ & $(\nabla\times\delta\Bv)_z$ at X & flux $\int_0^{15}\delta B_y\,dx_M$\\
+ & [$\Bx$] & [$\Bx$] & [$\Bx/\delta$] & [$\Bx d_i$]\\
+\midrule
+DoubleHarris (both grids) & 0.005 & 0.042 & $+0.016$ & 0.19 \\
+DivFree Gaussian & 0.200 & 0.106 & $+0.149$ & 0.47 \\
+DivFree $\mathrm{sech}^2$ ($200\times400$) & 0.303 & 0.042 & $+0.720$ & 0.185 \\
+DivFree $\mathrm{sech}^2$ ($800\times1600$) & 0.286 & 0.042 & $+0.751$ & 0.185 \\
+\bottomrule
+\end{tabular}
+\end{center}
+The normal field on the sheet and the reconnected flux are the same as in the old case. A solenoidal field that is
+confined to $|y|\lesssim\delta$, however, needs $|\delta B_x|\sim|\delta B_y|\,\Delta_x/\delta$. The $\mathrm{sech}^2$
+perturbation therefore has $\delta B_x\approx0.3\,\Bx$ inside the sheet. Its current at the X-line opposes the Harris
+current and leaves 25--28\,\% of it there (total $(\nabla\times\Bv)_z = -0.25\,\Bx/\delta$ at the X-line on the fine grid, against
+$-1.0$ for pure Harris). The old perturbation was effectively a pure $\delta B_y$ with a negligible current. The
+$\mathrm{sech}^2$ case thus starts with a locally thinned current at the X-line. It is a stronger seed for reconnection than the old one,
+even though $\max|\delta B_y|$ and the flux are equal. How much this shifts onset has not been measured.
+
+%======================================================================
+\section{Effects in the 500-cycle runs}\label{sec:runs}
+%======================================================================
+\subsection{Set-up}
+\code{tests/bg3_init_compare/}: the bg3 deck reduced to $200\times400$ cells ($\Delta x = \Delta y = 0.25\,d_i$, two cells per $\delta$), 16 particles per cell per species, $\Delta t = 0.1\,\omega_{pi}^{-1}$, 500 cycles, 8 MPI
+ranks ($2\times4$), h5hut field output every 50 cycles, \code{ConservedQuantities.txt} every cycle. With
+$\wci = (q/m)_i\Bx = \Bx$, 500 cycles are $t\wci = 0.54$. The last field output (cycle 450) is $t\wci = 0.49$. This is
+the pre-onset phase only. The three decks differ only in \code{Case} and the output directory.
+The runs are \code{run_DoubleHarris} (old), \code{run_DoubleHarrisDivFree} (Gaussian, \code{58fbbae}) and
+\code{run_DoubleHarrisDivFree_v2} ($\mathrm{sech}^2$, \code{fbca682}).
+
+\subsection{Numbers}
+\begin{table}[H]
+\centering
+\caption{Test-run results (\code{fig_divB_runs.py}, \code{fig_energy.py}, \code{fig_perturbation_profiles.py}).
+$E_0$ is the total energy at cycle 0. ``Drift after'' is $\max_{n\ge1}|E(n)-E(1)|/E_0$. Energy changes are at cycle 499
+($t\wci = 0.54$).}
+\label{tab:runs}
+\begin{tabular}{lccc}
+\toprule
+ & DoubleHarris & DivFree Gaussian & DivFree $\mathrm{sech}^2$\\
+\midrule
+$\max|\divB|$ at cycle 450 [$\Bx/d_i$] & $1.66\times10^{-2}$ & $1.8\times10^{-14}$ & $1.7\times10^{-14}$\\
+total energy jump, step $0\to1$ & $+3.4\times10^{-15}$ & $-4.49\times10^{-4}$ & $+1.8\times10^{-15}$\\
+total energy drift after step 1 & $1.1\times10^{-13}$ & $8.5\times10^{-7}$ & $1.2\times10^{-13}$\\
+max sheet-ion loader drift [$c$] & 2.8 & 140 & $1.1\times10^{-3}$\\
+$\Delta K_e/E_0$ & $+1.383\times10^{-4}$ & $+1.378\times10^{-4}$ & $+1.390\times10^{-4}$\\
+$\Delta K_i/E_0$ & $-1.550\times10^{-4}$ & $-6.027\times10^{-4}$ & $-1.534\times10^{-4}$\\
+\quad sheet electrons (0) & $+3.61\times10^{-5}$ & $+3.56\times10^{-5}$ & $+3.65\times10^{-5}$\\
+\quad background electrons (2) & $+1.022\times10^{-4}$ & $+1.022\times10^{-4}$ & $+1.026\times10^{-4}$\\
+\quad sheet ions (1) & $-9.87\times10^{-5}$ & $-5.49\times10^{-4}$ & $-9.77\times10^{-5}$\\
+\quad background ions (3) & $-5.63\times10^{-5}$ & $-5.36\times10^{-5}$ & $-5.57\times10^{-5}$\\
+$\Delta E_B/E_0$ & $-3.22\times10^{-5}$ & $-3.45\times10^{-5}$ & $-3.49\times10^{-5}$\\
+$\Delta E_E/E_0$ & $+4.89\times10^{-5}$ & $+4.93\times10^{-5}$ & $+4.93\times10^{-5}$\\
+\bottomrule
+\end{tabular}
+\end{table}
+All values agree with the brief to the quoted precision. The one exception is the max loader drift (2.8 and 140\,$c$ here, against 2.7 and 137\,$c$),
+see Sec.~\ref{sec:loader}. The ``drift after'' values of the brief ($1.1\times10^{-13}$, $8.5\times10^{-7}$, $1.2\times10^{-13}$)
+are reproduced with the definition above. The net change $E(499)-E(1)$ is smaller: $2.1\times10^{-14}$ and
+$-1.9\times10^{-14}$ for the old and $\mathrm{sech}^2$ runs.
+
+\subsection{Energy}
+Figure~\ref{fig:energy} shows one row per run, and Fig.~\ref{fig:overlay} overlays the electron and ion curves.
+\begin{itemize}
+\item Old and $\mathrm{sech}^2$: the curves of all four species and of both field energies lie on top of each other.
+  $\Delta K_e$ and $\Delta K_i$ differ by 0.5\,\% and 1.0\,\% at $t\wci = 0.54$. The difference in $\Delta E_B$ ($-3.22$
+  vs $-3.49\times10^{-5}$) is the largest relative difference, 8\,\%.
+\item Energy goes from ions (both sheet and background) and from the magnetic field to electrons and to the electric
+  field from the first steps on. The largest single gain is in the \emph{background} electrons ($+1.02\times10^{-4}E_0$,
+  growing linearly in time). The sheet electrons gain $3.6\times10^{-5}$ after an initial oscillation. The Gaussian run
+  shows the same electron curves; its ion curve is shifted by the step-1 loss.
+\item The exchange starts at $t=0$, and both sheets are intact at $t\wci = 0.49$ (Fig.~\ref{fig:jz}): no X-line
+  has developed. The exchange is identical with and without the $\divB$ error and with perturbation currents
+  that differ by a factor of 45 at the X-line. It is therefore not caused by the perturbation or by $\divB$.
+  [Likely] It comes from the initial state common to all three runs. The obvious candidate is the drift initialisation:
+  at cycle 0 the particle $J_z$ is at most $1.8$--$1.9\,\%$ of $c\Bx/4\pi\delta$ (Sec.~\ref{sec:limits}). This has not been tested here.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/energy_per_run.png}
+\caption{Energy change normalised to the initial total energy, one row per run ($L_x\times L_y = 50\times100\,d_i$,
+$B_g/B_0 = 3$, $\delta = 0.5\,d_i$, $200\times400$ cells): kinetic energy per species, magnetic and electric energy,
+total energy. Note the scales of the right column: $10^{-13}$ for the old and $\mathrm{sech}^2$ runs and $10^{-4}$ for
+the Gaussian run.}
+\label{fig:energy}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/energy_overlay.png}
+\caption{Electron and ion kinetic energy change of the three runs on one axis (left) and of the old and $\mathrm{sech}^2$
+runs only (right).}
+\label{fig:overlay}
+\end{figure}
+
+\subsection{Current sheets}
+Figure~\ref{fig:jz} shows the total particle current $J_z$ at cycle 450. In all three runs both sheets are continuous
+along $x$, with no X-line or island, and the three maps differ only at the noise level. At cycle 0 the particle $J_z$ is at
+most $0.018$--$0.019$ of $c\Bx/4\pi\delta$ in all three runs. At cycle 450 the sheets carry $|J_z|$ up to
+$3.1$--$3.2\,c\Bx/4\pi\delta$ (single-cell maxima). The difference in the X-line current imposed by the
+$\mathrm{sech}^2$ perturbation (Sec.~\ref{sec:samepert}) is not visible at this resolution and time, because the particle
+current at $t = 0$ does not follow $\nabla\times\Bv$ anyway (Sec.~\ref{sec:limits}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/jz_maps.png}
+\caption{Total particle current $J_z$ (sum of the four species) at cycle 450, $t\wci = 0.49$, in units of
+$c\Bx/4\pi\delta$, for $L_x\times L_y = 50\times100\,d_i$, $B_g/B_0 = 3$, $\delta = 0.5\,d_i$, $200\times400$ cells.
+Bottom: zoom on the lower X-line (cross).}
+\label{fig:jz}
+\end{figure}
+
+%======================================================================
+\section{Comparison with Daughton (2002) and the GEM challenge}\label{sec:lit}
+%======================================================================
+\subsection{Daughton (2002)}
+Daughton~\cite{daughton2002} starts from a pure Harris sheet with \emph{no imposed perturbation}. The equilibrium is
+the exact Vlasov solution with $n_0(T_e+T_i) = B_0^2/8\pi$, $U_i/T_i = -U_e/T_e$ and spatially uniform diamagnetic
+drifts $U_s = -2cT_s/(q_sB_0L)$. His simulation plane contains the current direction and is perpendicular to the
+reversing field, so drift-kink and lower-hybrid drift modes are resolved and the tearing mode is excluded by
+construction. For our problem (tearing and reconnection in the plane of $\Bv$) the paper is a reference for the
+\emph{equilibrium}, not for the perturbation. Two points carry over:
+\begin{itemize}
+\item An unperturbed start avoids the whole issue of this report, but onset then has to grow from noise.
+\item The bg3 deck already satisfies his conditions: $n_0(T_e+T_i) = 4.66\times10^{-6} = \Bx^2/8\pi$ with
+  $T_s = m_s u_{th,s}^2$, and $w_{0,s}$ equal to $|U_s|$ (0.0036 and 0.0180). The ECsim loader, however, does not use
+  $w_{0,s}$ as a velocity (Sec.~\ref{sec:limits}). As initialised, the runs are not in Harris equilibrium, whatever the perturbation.
+\end{itemize}
+
+\subsection{GEM challenge}
+Birn et al.~\cite{birn2001} perturb the flux with $\psi = \psi_0\cos(2\pi x/L_x)\cos(\pi y/L_y)$,
+$\psi_0 = 0.1\,B_0d_i$. Their stated rationale is to put the system ``in the nonlinear regime of magnetic reconnection from
+the beginning''. The resulting island width is comparable to the current-layer width. The perturbation is global in
+$x$ and $y$. That its current is not loaded on the particles in the PIC contributions is taken from the brief; I did not
+check it in the companion PIC paper.
+\begin{center}
+\begin{tabular}{p{3.1cm}p{5.6cm}p{5.6cm}}
+\toprule
+ & GEM $\cos\cos$ & $\mathrm{sech}^2$ (this work) \\
+\midrule
+Citability & standard, directly citable & own choice, \emph{not} from the literature; must be described in any paper\\
+$\nabla\cdot\Bv$ & zero analytically; discretely zero only if built as \code{curlN2C} of $\psi$ & zero to round-off by construction\\
+Localisation & global: both sheets and the lobes & Gaussian in $x$ about each X-line, $\mathrm{sech}^2$ in $y$\\
+Perturbation current & $\psi_0(k_x^2+k_y^2)\cos\cos$, small, nonzero in the lobes where only background plasma exists & confined to the sheet; 72--75\,\% of the Harris peak at the X-line\\
+With this loader & current outside the sheet would go to the sheet species ($w_0\ne0$) at $\rho\to0$: superluminal drifts, unless the perturbation current is not loaded or is given to the background species & drift bounded, $\le1.1\times10^{-3}\,c$\\
+Flux & $0.1\,B_0d_i$ & $0.19\,\Bx d_i$ (same as old DoubleHarris)\\
+\bottomrule
+\end{tabular}
+\end{center}
+The GEM form is the citable choice, but it does not fit the present loader: the double-periodic box would need the
+$\cos(\pi y/L_y)$ adapted to two sheets, and the loader would need a rule for the perturbation current outside the sheets.
+The $\mathrm{sech}^2$ form fits the loader but is not standard, and it is a stronger local perturbation of the sheet current
+than its $\delta B_y$ suggests (Sec.~\ref{sec:samepert}).
+
+%======================================================================
+\section{Limitations and open points}\label{sec:limits}
+%======================================================================
+\begin{enumerate}
+\item \textbf{No reconnection-phase comparison.} All runs end at $t\wci = 0.54$, before onset. Onset time,
+  reconnection rate and energy partition during reconnection have not been compared between the old and the
+  $\mathrm{sech}^2$ perturbation. Given Sec.~\ref{sec:samepert}, differences in onset are expected.
+\item \textbf{Reduced resolution.} The test runs use $200\times400$ cells (two cells per $\delta$) and 16 particles per cell
+  per species, against $800\times1600$ cells in production. $\psi_0$ and the X-line current fraction differ slightly between the
+  two grids (Sec.~\ref{sec:new}, \ref{sec:samepert}). The background-electron energy gain in this window has not been
+  checked for resolution dependence.
+\item \textbf{Drift initialisation (out of scope, next step).} \code{CurrentFromAmpere} sets
+  $J_s = w_{0,s}\,c\nabla\times\Bv/4\pi$, i.e.\ it uses $w_{0,s}$ as a \emph{fraction} of the Ampere current. The decks give
+  drift velocities ($0.0036$, $-0.0180$). The particles therefore carry $w_{0,0}+w_{0,1} = -1.4\,\%$ of the Ampere current, and
+  the ions drift the wrong way. The measured particle $J_z$ at cycle 0 is $\le 1.9\,\%$ of $c\Bx/4\pi\delta$. This affects all
+  \code{DoubleHarris} and \code{DoubleHarrisDivFree} runs equally. It is the obvious candidate for the ion$\to$electron
+  transfer of Sec.~\ref{sec:runs}, but this has not been tested here. It also means that the loader currents discussed in Sec.~\ref{sec:loader}
+  are scaled by $w_{0,s}$, not by the intended equilibrium fractions.
+\item \textbf{Old runs.} Every existing \code{Case = DoubleHarris} run (the 2D guide-field scan, and any 3D run using the
+  same init) carries $\divB\approx1.7\times10^{-2}\,\Bx/d_i$ in four lobes about each X-line for its whole duration.
+  This is unaffected by restarts, because restart files carry $\Bv_c$. The effect on the dynamics was not quantified.
+\item \textbf{Step-1 energy loss of the Gaussian version.} The mechanism was not identified (Sec.~\ref{sec:loader}). That
+  version is superseded, so this is recorded only.
+\item \textbf{Superluminal drifts in the old case.} The old case loads sheet particles with drifts up to $2.8\,c$ at
+  $|y_B|\approx5.4\,d_i$. They have negligible weight but are unphysical. The $\mathrm{sech}^2$ case removes them.
+\end{enumerate}
+
+\appendix
+%======================================================================
+\section{Files and commits}
+%======================================================================
+\subsection*{Commits (branch \code{feature/gauss-global-correction})}
+\begin{itemize}
+\item \code{58fbbae} (15 Oct 2026, 14:09): new \code{Case = DoubleHarrisDivFree}, Gaussian flux function,
+  $\max|\delta\Bv| = 0.2\,\Bx$; \code{fields/EMfields3D.cpp}, \code{include/EMfields3D.h}, \code{main/ECsimlib.cpp},
+  \code{tests/divfree_init/} (decks, \code{check_divB.py}, \code{plot_divB_compare.py}, figure).
+\item \code{fbca682} (15 Oct 2026, 15:25): $\mathrm{sech}^2$ profile, $\max|\delta B_y|$ matched to DoubleHarris;
+  \code{fields/EMfields3D.cpp}, \code{tests/bg3_init_compare/} (\code{plot_init_compare.py}, two decks,
+  \code{figures_v2/}).
+\end{itemize}
+Not committed (untracked at the time of writing): the run outputs \code{tests/bg3_init_compare/run_*/},
+\code{run_DoubleHarrisDivFree.inp}, \code{figures/}, \code{tests/divfree_init/out_*}, and this folder.
+
+\subsection*{Code}
+\begin{itemize}
+\item \code{fields/EMfields3D.cpp}: \code{initDoublePeriodicHarrisWithGaussianHumpPerturbation} (old),
+  \code{initDoublePeriodicHarrisDivFree} (new), \code{CurrentFromAmpere}, \code{calculateB}, \code{divergenceOfB},
+  \code{getUzs_rs}.
+\item \code{grids/Grid3DCU.cpp}: \code{curlN2C}, \code{curlC2N}, \code{divC2N}, \code{interpN2C}, \code{interpC2N}.
+\item \code{particles/Particles3D.cpp}: \code{MaxwellianFromFieldFileSymmetry}, \code{AssignParticleFluidSymmetry}.
+\end{itemize}
+
+\subsection*{Data}
+\begin{itemize}
+\item Production deck: \code{PiD-Study/Simulation-2D/PiD/Adhikari-paper/}\\\code{fig1/Revision-1/DH6-maxwell_Bg3.inp}.
+\item User plots: \code{PiD-Study/Simulation-2D/PiD/Adhikari-paper/divB_plots/} (\code{bg0}, \code{bg3}, \code{bg5}).
+\item Test runs: \code{tests/divfree_init/} (100$\times$200, cycle 0--4, ASCII), \code{tests/bg3_init_compare/} (200$\times$400, 500 cycles).
+\end{itemize}
+
+\subsection*{This report (\code{doc/divfree_perturbation/})}
+Each script has its paths at the top and runs as \code{python3 <script>.py} from \code{scripts/}. Figures are written to \code{figures/}.
+\begin{itemize}
+\item \code{scripts/ecsim_init.py}: Python copy of the 2D initial field (three cases), the stencils and the loader drift; imported by the others.
+\item \code{scripts/fig_divB_old_analytic.py} $\to$ \code{divB_old_analytic.png} (Fig.~\ref{fig:analytic}).
+\item \code{scripts/fig_divB_runs.py} $\to$ \code{divB_runs.png} (Fig.~\ref{fig:divBruns}).
+\item \code{scripts/fig_perturbation_profiles.py} $\to$ \code{perturbation_profiles.png} (Fig.~\ref{fig:profiles}), Table~\ref{tab:drift}.
+\item \code{scripts/fig_energy.py} $\to$ \code{energy_per_run.png}, \code{energy_overlay.png} (Figs.~\ref{fig:energy}, \ref{fig:overlay}), Table~\ref{tab:runs}.
+\item \code{scripts/fig_jz_maps.py} $\to$ \code{jz_maps.png} (Fig.~\ref{fig:jz}).
+\item \code{scripts/check_stencils.py}: stencil commutation and full-precision initial $\divB$ (prints only).
+\item \code{figures/user_bg3_divB_cycle500.png}: copy of the user's plot (Fig.~\ref{fig:user}).
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{daughton2002} W.~Daughton, Nonlinear dynamics of thin current sheets, Phys.\ Plasmas \textbf{9}, 3668 (2002),
+  doi:10.1063/1.1499118.
+\bibitem{birn2001} J.~Birn, J.~F.~Drake, M.~A.~Shay, B.~N.~Rogers, R.~E.~Denton, M.~Hesse, M.~Kuznetsova, Z.~W.~Ma,
+  A.~Bhattacharjee, A.~Otto, P.~L.~Pritchett, Geospace Environmental Modeling (GEM) magnetic reconnection challenge,
+  J.\ Geophys.\ Res.\ \textbf{106}, 3715 (2001).
+\end{thebibliography}
+
+\end{document}

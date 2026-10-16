@@ -1,0 +1,256 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}\allowbreak}
+\newcommand{\Bx}{B_{0x}}
+\newcommand{\wci}{\Omega_{ci}}
+
+\title{Species currents of the double Harris sheet in ECsim:\\
+Harris currents for \code{DoubleHarrisDivFree}, the loader sign fix, and the bg3 init comparison}
+\author{Branch \code{feature/gauss-global-correction} of \code{Ecsim-hari-kappa-vdf-burst}\\
+commits \code{852ac33}, \code{71d6b5f}, \code{aa60464}, \code{7af3864}}
+\date{16 October 2026}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\begin{abstract}
+This note follows \code{doc/divfree_perturbation/} and records three later changes. (1) \code{Case = DoubleHarrisDivFree}
+no longer calls \code{CurrentFromAmpere}, which reads the deck $w_0$ as a fraction of $c\nabla\times B/4\pi$. It now
+gives each drifting species the Harris current $J_s = q_s n_s w_{0,s}$, with $w_0$ read as the drift velocity. With the bg3
+deck, the ions carry 0.836 of the sheet current at cycle 0 (Harris: $T_i/(T_i+T_e) = 5/6$), and the largest drift is $0.018\,c$.
+(2) The particle loaders \code{MaxwellianDoubleGEM}, \code{KappaDoubleGEM} and their \code{_QOMCutoff} variants multiplied
+$w_0$ by $\mathrm{sgn}(q_s)$. With the decks' signed $w_0$, both species then drifted the same way, so the particle current at cycle 0 was zero.
+They also used a drift profile $-\tanh - \tanh$ that is not uniform across the sheet. Both are fixed.
+(3) Three bg3 decks (old \code{DoubleHarris}, \code{DoubleHarrisDivFree}, \code{DoubleHarrisWP}) are prepared for a
+production comparison on SuperMUC-NG, with a 1000-cycle test version for the test partition and one analysis script.
+The old \code{Case = DoubleHarris} is left unchanged on purpose. It still loads almost no ion current
+(ion share 1.25 of a total that is $-1.4\,\%$ of the Ampere current).
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{All changes on this branch}
+%======================================================================
+\begin{table}[H]
+\centering
+\footnotesize
+\begin{tabular}{@{}lll@{}}
+\toprule
+commit & change & documented in \\
+\midrule
+\code{92035ef}, \code{2d67e92} & Gauss's-law global correction (\code{GaussCorrection = global}) & \code{doc/gauss_correction/} \\
+\code{58fbbae}, \code{fbca682} & \code{Case = DoubleHarrisDivFree}, divergence-free $\mathrm{sech}^2$ perturbation & \code{doc/divfree_perturbation/} \\
+\code{852ac33} & \code{DoubleHarrisDivFree}: Harris species currents & this note, Sec.~\ref{sec:harris} \\
+\code{71d6b5f} & double-Harris particle loaders: signed $w_0$, uniform drift & this note, Sec.~\ref{sec:loader} \\
+\code{aa60464}, \code{7af3864} & bg3 init comparison decks, SuperMUC test & this note, Sec.~\ref{sec:bg3} \\
+\bottomrule
+\end{tabular}
+\end{table}
+Item 3 of the open points in \code{doc/divfree_perturbation/} (``drift initialisation'') was written before \code{852ac33}.
+For \code{DoubleHarrisDivFree} it is resolved by Sec.~\ref{sec:harris}; for \code{DoubleHarris} it still holds.
+
+%======================================================================
+\section[Harris species currents in DoubleHarrisDivFree (852ac33)]{Harris species currents in \code{DoubleHarrisDivFree} (\code{852ac33})}\label{sec:harris}
+%======================================================================
+\subsection{The problem}
+Both \code{DoubleHarris} and the first version of \code{DoubleHarrisDivFree} set the species currents with
+\code{EMfields3D::CurrentFromAmpere},
+\begin{equation}
+J_{s} = w_{0,s}\,\frac{c}{4\pi}\,\nabla\times\mathbf{B},
+\end{equation}
+so $w_{0,s}$ is a \emph{fraction} of the Ampere current. The decks give drift velocities, $w_0 = (0.0036,\,-0.0180,\,0,\,0)$.
+The particles then carry $w_{0,0}+w_{0,1} = -1.4\,\%$ of the Ampere current, and the ions drift the wrong way. The loader
+gives each particle the mean velocity $J_s/\rho_s$ from these arrays (\code{MaxwellianFromFieldFile}).
+
+\subsection{The change}
+In \code{EMfields3D::initDoublePeriodicHarrisDivFree} the call to \code{CurrentFromAmpere} is replaced by the Harris
+equilibrium currents (Daughton 2002, eqs.~2--3):
+\begin{equation}
+J_{z,s} = \mathrm{sgn}(q_s)\,\frac{\rho_{\mathrm{INIT},s}}{4\pi}\,w_{0,s}\,
+\left[\mathrm{sech}^2\!\left(\frac{y-L_y/4}{\delta}\right) - \mathrm{sech}^2\!\left(\frac{y-3L_y/4}{\delta}\right)\right],
+\end{equation}
+only for the drifting species. So $J_s/\rho_s = w_{0,s}$ (a velocity) in the lower sheet and $-w_{0,s}$ in the upper one.
+$J_x$ and $J_y$ are zero. The perturbation current is \emph{not} loaded on the particles (as in the GEM set-up).
+\code{u0} and \code{v0} are ignored by this case.
+
+At start-up, rank 0 prints three checks (these are printed only; they change nothing):
+\begin{itemize}
+\item $w_{0,s}$ against the Harris drift $|U_s| = 2T_s/(\Bx\delta)$, with $T_s = u_{\mathrm{th},s}^2/|q/m|_s$, and a WARNING if they
+  differ by more than 1\,\%;
+\item $\sum_s q_s n_s U_s$ relative to the Ampere current $-c\Bx/(4\pi\delta)$ (should be 1);
+\item pressure balance $n_0(T_e+T_i)/(\Bx^2/8\pi)$ (should be 1).
+\end{itemize}
+
+\subsection{Why the ions carry 5/6 of the current}
+With $E = 0$, each species of a Harris sheet must be in force balance on its own, which gives $U_s = 2cT_s/(q_s\Bx\delta)$.
+The ion share of the current is then $T_i/(T_i+T_e)$. That is 5/6 for the bg3 decks ($T_i = 5T_e$) and 1/2 for the Weibel decks.
+Nothing is hard-coded: the code uses the deck $w_0$ as given and only warns when it is not the Harris value.
+In a frame moving along $z$ (with $E_y\neq0$) the split differs; this case does not support that.
+
+\subsection[Tests]{Tests (\code{tests/heating_tests/}, 500 cycles, $200\times400$ cells, 16 particles per cell per species)}
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+run & ion share & $J_z/(c\Bx/4\pi\delta)$ & max drift \\
+\midrule
+deck $w_0$, \code{CurrentFromAmpere} & 1.245 & $-0.013$ & $0.0011\,c$ \\
+$w_0 = (1/6,\,5/6)$, \code{CurrentFromAmpere} & 0.836 & 0.890 & $0.051\,c$ \\
+deck $w_0$, Harris currents (this commit) & 0.836 & 0.928 & $0.018\,c$ \\
+\bottomrule
+\end{tabular}
+\caption{Cycle 0, lower sheet centre (\code{check_harris_currents.py}). The total is below 1 because of noise
+and the 2 cells per $\delta$ on this grid.}
+\end{table}
+The energy is conserved to $1.6\times10^{-13}$. Over 500 cycles, the sheet-electron energy gain drops from
+$3.65\times10^{-5}$ to $2.0\times10^{-6}\,E_{\mathrm{tot}}(0)$ (Fig.~\ref{fig:w0}). The background species gain about
+$10^{-4}\,E_{\mathrm{tot}}(0)$ in all three runs. The uniform-plasma runs (Fig.~\ref{fig:uniform}) show this is numerical
+heating that scales as $1/N_{ppc}$: the background electrons gain $17.5\,\%$ of their energy at 16 particles per cell and
+$4.2\,\%$ at 64, in 500 cycles.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{../../tests/heating_tests/figures/w0_test.png}
+\caption{Kinetic energy change of the four species, \code{Case = DoubleHarrisDivFree}, bg3 deck at reduced
+resolution. Left: deck $w_0$ through \code{CurrentFromAmpere}. Middle: $w_0 = (1/6,\,5/6)$ through
+\code{CurrentFromAmpere}. Right: deck $w_0$ as Harris drift (this commit). (\code{plot_heating_tests.py})}
+\label{fig:w0}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{../../tests/heating_tests/figures/uniform_ppc.png}
+\caption{Uniform plasma (no current sheet), relative kinetic energy change of the four species at 16 and 64
+particles per cell.}
+\label{fig:uniform}
+\end{figure}
+
+%======================================================================
+\section[Loader sign fix (71d6b5f)]{Loader sign fix (\code{71d6b5f})}\label{sec:loader}
+%======================================================================
+\subsection{Affected loaders and cases}
+\code{particles/Particles3D.cpp}: \code{MaxwellianDoubleGEM}, \code{MaxwellianDoubleGEM_QOMCutoff}, \code{KappaDoubleGEM},
+\code{KappaDoubleGEM_QOMCutoff}. They are used by \code{Case = DoubleGEM}, \code{DoubleHarrisWP}, \code{DoubleHarrisKappaWP} and
+\code{DoubleHarrisKappaPertb}. They are \emph{not} used by \code{DoubleHarris} or \code{DoubleHarrisDivFree}, which load from the field
+arrays (\code{MaxwellianFromFieldFile}).
+
+\subsection{What was wrong}
+\begin{enumerate}
+\item \textbf{Sign.} The drift was $w = \mathrm{sgn}(q_s)\,w_0\,\mathrm{shape}$. The decks give a signed $w_0$ (electrons $+$, ions $-$).
+  Both species then drifted in $-z$ at the lower sheet, so the net particle current at cycle 0 was zero.
+\item \textbf{Profile.} $\mathrm{shape} = -\tanh(y_B/\delta) - \tanh(y_T/\delta)$ gives $0$ at the sheet centre and up to $2w_0$
+  across a sheet. A Harris (and a Fu \& Hau kappa) sheet has a uniform drift.
+\item \textbf{Position.} The shape was evaluated at the upper cell face, $y_N + \Delta y$.
+\end{enumerate}
+
+\subsection{The change}
+\begin{equation}
+w = w_0\,\frac{n_{\mathrm{lower}} - n_{\mathrm{upper}}}{n_{\mathrm{lower}} + n_{\mathrm{upper}}},
+\end{equation}
+with $n = \mathrm{sech}^2$ for the Maxwellian loaders and the kappa-solver density for the kappa loaders. The drift is $+w_0$ in the
+lower sheet and $-w_0$ in the upper one. It is evaluated at the particle position (Maxwellian) or at the cell centre
+$y_N + \Delta y/2$ (cutoff loaders). New helpers: \code{sech2()} and \code{HarrisDriftShape()}.
+
+\subsection[Test]{Test (\code{tests/loader_sign_fix/}, \code{check_loader.py})}
+Three decks: \code{maxwell_wp}, \code{kappa5_wp}, \code{kappa5_pertb}. Weibel mass-ratio-25 set-1 parameters on a $64\times128$ grid,
+$8\times8$ particles per cell, 20 cycles. At cycle 0:
+\begin{itemize}
+\item drift$/w_0$ = 0.95--1.09 at the sheet centre and at $\pm\delta$, and $-1$ in the upper sheet;
+\item ion share 0.50 ($T_i = T_e$);
+\item particle $J_z/(\nabla\times B/4\pi)_z$ = 0.69--0.70, because that deck has $w_0 = u_{\mathrm{th},i}/\delta$, which is 0.707 of the
+  Harris drift;
+\item energy change $10^{-13}$ over 20 cycles.
+\end{itemize}
+
+\subsection{Consequences for existing runs}
+All earlier runs with these cases (the Weibel--tearing runs among them) started with zero net particle current and a
+non-uniform drift profile. Their decks also set $w_0 = u_{\mathrm{th},i}/\delta$, which is 0.707 of the Harris drift. Measured growth rates
+describe the sheet as it actually developed; theory values computed from the nominal drift do not.
+
+%======================================================================
+\section[bg3 init comparison on SuperMUC-NG (aa60464, 7af3864)]{bg3 init comparison on SuperMUC-NG (\code{aa60464}, \code{7af3864})}\label{sec:bg3}
+%======================================================================
+\subsection[Production decks]{Production decks (\code{tests/bg3_reconnection_compare/})}
+\code{old_DoubleHarris.inp}, \code{new_DoubleHarrisDivFree.inp} and \code{wp_DoubleHarrisWP.inp} are exact copies of
+\code{PiD-Study/Simulation-2D/PiD/Adhikari-paper/data/bg3/DH6-maxwell.inp}. Only \code{Case}, \code{SaveDirName},
+\code{RestartDirName} (\code{/hppfs/scratch/04/di93fip/bg3-init-compare/<name>}) and \code{ncycles} = 370000 ($t\wci = 40$ at
+$\Delta t = 0.01$) are changed. Each deck runs on $20\times20 = 400$ ranks.
+
+Local smoke check (\code{smoke/}, 5 cycles, 4 particles per cell, $2\times2$ ranks, \code{check_smoke.py}):
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+run & ion share & $J_z/(\nabla\times B/4\pi)_z$ & $\max|B_y|/\Bx$ & max drift & $\Delta E/E_0$ \\
+\midrule
+\code{old_DoubleHarris} & 1.248 (meaningless) & $-0.014$ & 0.042 & $2.72\,c$ & $10^{-13}$ \\
+\code{new_DoubleHarrisDivFree} & 0.834 & 1.095 & 0.042 & $0.018\,c$ & $10^{-13}$ \\
+\code{wp_DoubleHarrisWP} & 0.797 & 1.010 & 0 & $0.041\,c$ (noise) & $10^{-13}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection[Test version for the SuperMUC test partition]{Test version for the SuperMUC test partition (\code{supermuc_test/})}
+The test partition allows 30 minutes. The three test decks differ from the production decks only in:
+\begin{itemize}
+\item \code{SaveDirName}/\code{RestartDirName} = \code{/hppfs/scratch/04/di93fip/bg3-init-compare-test/<name>};
+\item \code{ncycles = 1000} (the last Fields file is cycle 900);
+\item \code{FieldOutputCycle = 100};
+\item \code{ParticlesOutputCycle = 500}, so the cost of one particle dump is measured;
+\item \code{VDFOutputCycle = 0}.
+\end{itemize}
+Findings made while preparing them:
+\begin{enumerate}
+\item \textbf{768 ranks are not possible with this grid.} \code{Grid3DCU.cpp:25} splits the cells as \code{nxc/XLEN} (integer
+  division) and the divisibility check is commented out. $768 = 2^8\cdot3$, and $n_{xc} = 200$, $n_{yc} = 400$ have no factor 3.
+  The test uses $20\times20 = 400$ ranks, the production layout, so its time per cycle transfers directly ($25\times25 = 625$ also divides).
+\item \textbf{The VDF writer will probably exhaust memory at cycle 0} [Likely]. With \code{DistNbins = 10000}, \code{WriteVDFH5hut}
+  (\code{ParallelIO.cpp}) allocates three $10^4\times10^4$ double histograms on every rank: 2.4\,GB per rank, about 115\,GB
+  per 48-core node, against 96\,GB on a SuperMUC-NG thin node. It is called at the first cycle. The production decks still have
+  \code{VDFOutputCycle = 500}; switching it off there awaits a decision.
+\item \textbf{Restart files are not written by \code{WriteRestart}} (a stub that prints a warning, \code{ECsimlib.cpp:1336}).
+  Restarts use the Fields and particle dumps (\code{PartInit = File}), so the particle-dump cadence sets the restart points.
+\item \textbf{ECsim does not create \code{SaveDirName}}; it must exist before the job starts.
+\end{enumerate}
+
+\subsection[Analysis script]{Analysis (\code{supermuc_test/analyze_test.py})}
+One script, paths at the top (\code{RUN_ROOT}, \code{DECK_DIR}, \code{OUT_DIR}), run as \code{python3 analyze_test.py}. It prints
+\begin{enumerate}
+\item the cycle-0 checks of the table above, for each run;
+\item the energy change over the run (total, electrons, ions);
+\item the wall time per cycle from the Fields-file times (median over the 100-cycle intervals, so particle dumps are
+  excluded), the extra time of each particle dump, and the estimate for the production run (wall hours, core-hours,
+  number of 48\,h jobs).
+\end{enumerate}
+It writes \code{figures/energy_vs_time.png}, \code{figures/divB_vs_time.png} (cycle 0 skipped, where the code writes $\nabla\cdot B = 0$)
+and \code{figures/jz_last.png}. Titles come from the deck. It was tested on reduced local copies of the three test decks
+($2\times2$ ranks, 4 particles per cell, 20 cycles). All three ran, and the cycle-0 numbers reproduce the smoke check.
+
+%======================================================================
+\section{Open points}
+%======================================================================
+\begin{enumerate}
+\item \code{Case = DoubleHarris} still uses \code{CurrentFromAmpere} with $w_0$ as a fraction (kept for comparison with the existing runs).
+\item The kappa field initialisations also call \code{CurrentFromAmpere}. This only affects the reference arrays \code{_rs}
+  (injection and damping), not periodic runs.
+\item Production-run VDF output (Sec.~\ref{sec:bg3}, item 2).
+\item The energy diagnostics (\code{EnergyDiagnostics.txt}: bulk/thermal split, $J_s\cdot E$ split, pressure--strain, $B$ components,
+  $\Delta\psi$, $P_\parallel$/$P_\perp$, $\nabla\cdot B$ and Gauss residual) are specified but not implemented.
+\end{enumerate}
+
+\begin{thebibliography}{9}
+\bibitem{daughton2002} W.~Daughton, Nonlinear dynamics of thin current sheets, Phys.\ Plasmas \textbf{9}, 3668 (2002),
+  doi:10.1063/1.1499118.
+\end{thebibliography}
+
+\end{document}
